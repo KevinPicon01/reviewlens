@@ -78,7 +78,10 @@ pub async fn run_with(
             command
                 .env("NO_COLOR", "1")
                 .env("GH_PROMPT_DISABLED", "1")
-                .env("GH_NO_UPDATE_NOTIFIER", "1");
+                .env("GH_NO_UPDATE_NOTIFIER", "1")
+                // git: sin prompts de credenciales y sin tomar locks opcionales del repo.
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_OPTIONAL_LOCKS", "0");
         }
     }
     if let Some(dir) = cwd {

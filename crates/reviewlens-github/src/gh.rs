@@ -95,10 +95,12 @@ impl Gh {
                 )
             })?;
             return Ok(Snapshot {
+                id: String::new(),
                 pr: pr.clone(),
                 meta: after,
                 files,
                 diff_hash: reviewlens_diff::diff_hash(&diff),
+                merge_base: None,
                 imported_at: now_rfc3339(),
             });
         }

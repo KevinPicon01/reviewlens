@@ -1,0 +1,19 @@
+[package]
+name = "reviewlens-git"
+description = "Lectura de objetos Git por SHA, fetch a refs dedicadas y vista del snapshot para el agente."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+reviewlens-process = { version = "0.1.0", path = "../reviewlens-process" }
+tokio = { version = "1.54.1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt", "macros"] }

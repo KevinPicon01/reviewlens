@@ -26,3 +26,6 @@ reviewlens-core = { version = "0.1.0", path = "../../../crates/reviewlens-core" 
 reviewlens-github = { version = "0.1.0", path = "../../../crates/reviewlens-github" }
 tokio = { version = "1.54.1", features = ["rt", "macros"] }
 reviewlens-agents = { version = "0.1.0", path = "../../../crates/reviewlens-agents" }
+reviewlens-app = { version = "0.1.0", path = "../../../crates/reviewlens-app" }
+reviewlens-storage = { version = "0.1.0", path = "../../../crates/reviewlens-storage" }
+tauri-plugin-dialog = "2.9.0"

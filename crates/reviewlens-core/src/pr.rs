@@ -52,11 +52,31 @@ pub struct PullRequestMeta {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Snapshot {
+    /// Identificador asignado al persistir. Vacio antes de guardar.
+    pub id: String,
     pub pr: PrRef,
     pub meta: PullRequestMeta,
     pub files: Vec<FileChange>,
     /// SHA-256 de los bytes del diff tal como se recibieron.
     pub diff_hash: String,
+    /// Merge-base entre base y head, calculado cuando hay un repositorio local vinculado.
+    pub merge_base: Option<String>,
     /// Fecha de importacion en RFC 3339 (UTC).
+    pub imported_at: String,
+}
+
+/// Resumen del ultimo snapshot de un PR, para listados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SnapshotSummary {
+    pub id: String,
+    pub owner: String,
+    pub repo: String,
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    pub state: String,
+    pub head_sha: String,
     pub imported_at: String,
 }

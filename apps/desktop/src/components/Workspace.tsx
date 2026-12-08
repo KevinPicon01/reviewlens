@@ -1,11 +1,15 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AppError } from "../bindings/AppError";
 import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
-import { DiffView } from "./DiffView";
+import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
+import { api, toAppError } from "../lib/api";
+import { type DiffMode, DiffView } from "./DiffView";
 
-type Props = { snapshot: Snapshot; onClose: () => void };
+type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
 
 const STATUS_LABEL: Record<FileStatus, string> = {
   added: "Nuevo",
@@ -27,10 +31,21 @@ export function displayPath(file: FileChange): string {
   return file.newPath ?? file.oldPath ?? "";
 }
 
-export function Workspace({ snapshot, onClose }: Props) {
+export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const { meta, pr, files } = snapshot;
   const [selected, setSelected] = useState(0);
+  const [mode, setMode] = useState<DiffMode>("unified");
+  const [status, setStatus] = useState<WorkspaceStatus | null>(null);
   const file = files[selected];
+
+  const refreshStatus = useCallback(() => {
+    api
+      .workspaceStatus(snapshot.id)
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, [snapshot.id]);
+
+  useEffect(refreshStatus, [refreshStatus]);
 
   const totals = useMemo(
     () => files.reduce((acc, f) => ({ add: acc.add + f.additions, del: acc.del + f.deletions }), { add: 0, del: 0 }),
@@ -45,6 +60,7 @@ export function Workspace({ snapshot, onClose }: Props) {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "j") setSelected((i) => Math.min(i + 1, files.length - 1));
       if (event.key === "k") setSelected((i) => Math.max(i - 1, 0));
+      if (event.key === "s") setMode((m) => (m === "split" ? "unified" : "split"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -77,6 +93,15 @@ export function Workspace({ snapshot, onClose }: Props) {
         </span>
         <button
           type="button"
+          onClick={() => setMode((m) => (m === "split" ? "unified" : "split"))}
+          aria-pressed={mode === "split"}
+          className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
+          title="Alternar vista (S)"
+        >
+          {mode === "split" ? "Unificado" : "Lado a lado"}
+        </button>
+        <button
+          type="button"
           onClick={() => openUrl(meta.url)}
           className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
         >
@@ -84,10 +109,20 @@ export function Workspace({ snapshot, onClose }: Props) {
         </button>
       </header>
 
+      <WorkspaceBanner
+        snapshot={snapshot}
+        status={status}
+        onLinked={refreshStatus}
+        onFetched={(updated) => {
+          onSnapshot(updated);
+          refreshStatus();
+        }}
+      />
+
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Archivos del PR" className="w-80 shrink-0 overflow-y-auto border-r border-zinc-800">
           <p className="px-3 pt-3 pb-1 text-xs text-zinc-500">
-            {files.length} archivos &middot; J/K para navegar
+            {files.length} archivos &middot; J/K navegar &middot; S vista
           </p>
           <ul>
             {files.map((f, i) => (
@@ -117,12 +152,89 @@ export function Workspace({ snapshot, onClose }: Props) {
 
         <main className="min-w-0 flex-1 overflow-auto">
           {file ? (
-            <DiffView file={file} statusLabel={STATUS_LABEL[file.status]} />
+            <DiffView
+              key={`${snapshot.id}-${selected}`}
+              file={file}
+              fileIndex={selected}
+              snapshotId={snapshot.id}
+              statusLabel={STATUS_LABEL[file.status]}
+              mode={mode}
+              contextAvailable={Boolean(status?.objectsAvailable)}
+            />
           ) : (
             <p className="p-6 text-sm text-zinc-500">Este PR no tiene cambios de archivos.</p>
           )}
         </main>
       </div>
+    </div>
+  );
+}
+
+/** Pide vincular el clon local y descargar los commits del PR cuando faltan. */
+function WorkspaceBanner({
+  snapshot,
+  status,
+  onLinked,
+  onFetched,
+}: {
+  snapshot: Snapshot;
+  status: WorkspaceStatus | null;
+  onLinked: () => void;
+  onFetched: (snapshot: Snapshot) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+  if (!status || status.objectsAvailable) return null;
+  const { owner, repo, number } = snapshot.pr;
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(toAppError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const link = () =>
+    run(async () => {
+      const path = await open({ directory: true, multiple: false, title: `Clon local de ${owner}/${repo}` });
+      if (typeof path !== "string") return;
+      await api.linkRepo(owner, repo, path);
+      onLinked();
+    });
+
+  const fetchObjects = () => run(async () => onFetched(await api.fetchObjects(snapshot.id)));
+
+  return (
+    <div role="status" className="flex items-center gap-3 border-b border-amber-900/60 bg-amber-950/30 px-4 py-2 text-xs">
+      <p className="min-w-0 flex-1 text-amber-200">
+        {status.repoPath ? (
+          <>
+            Faltan los commits del PR #{number} en <span className="font-mono">{status.repoPath}</span>. Se
+            descargan a refs propias de ReviewLens, sin tocar tus ramas.
+          </>
+        ) : (
+          <>Vincula tu clon local de {owner}/{repo} para expandir contexto y analizar el PR con el agente.</>
+        )}
+        {error && <span className="ml-2 text-red-400">{error.message}</span>}
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={status.repoPath ? fetchObjects : link}
+        className="shrink-0 rounded border border-amber-700 px-2 py-1 text-amber-100 hover:bg-amber-900/40 disabled:opacity-50"
+      >
+        {busy ? "Trabajando..." : status.repoPath ? "Descargar commits" : "Elegir carpeta"}
+      </button>
+      {status.repoPath && (
+        <button type="button" disabled={busy} onClick={link} className="shrink-0 text-amber-300 hover:underline">
+          Cambiar carpeta
+        </button>
+      )}
     </div>
   );
 }

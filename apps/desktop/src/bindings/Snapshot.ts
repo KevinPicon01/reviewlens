@@ -6,11 +6,19 @@ import type { PullRequestMeta } from "./PullRequestMeta";
 /**
  * Foto inmutable de un PR en un par base/head concreto.
  */
-export type Snapshot = { pr: PrRef, meta: PullRequestMeta, files: Array<FileChange>, 
+export type Snapshot = { 
+/**
+ * Identificador asignado al persistir. Vacio antes de guardar.
+ */
+id: string, pr: PrRef, meta: PullRequestMeta, files: Array<FileChange>, 
 /**
  * SHA-256 de los bytes del diff tal como se recibieron.
  */
 diffHash: string, 
+/**
+ * Merge-base entre base y head, calculado cuando hay un repositorio local vinculado.
+ */
+mergeBase: string | null, 
 /**
  * Fecha de importacion en RFC 3339 (UTC).
  */

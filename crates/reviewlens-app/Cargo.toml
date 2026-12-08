@@ -1,0 +1,19 @@
+[package]
+name = "reviewlens-app"
+description = "Servicios de aplicacion de ReviewLens, independientes de Tauri."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+reviewlens-git = { version = "0.1.0", path = "../reviewlens-git" }
+reviewlens-storage = { version = "0.1.0", path = "../reviewlens-storage" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt", "macros"] }

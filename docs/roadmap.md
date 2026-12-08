@@ -18,8 +18,11 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 
 - [x] Setup grafico: git, gh y cuenta activa, agente.
 - [x] Workspace con lista de archivos y diff unificado.
-- [ ] Persistencia SQLite de snapshots.
-- [ ] Diff lado a lado y contexto expandible (lectura de objetos Git por SHA).
+- [x] Persistencia SQLite de snapshots (idempotentes) y lista de recientes en Home.
+- [x] Vinculacion del clon local (remote validado) y descarga de commits a
+  `refs/reviewlens/pr/N/*` sin tocar ramas del usuario.
+- [x] Diff lado a lado y contexto expandible (lectura de objetos Git por SHA).
+- [x] Vista acotada de archivos para el agente (sin secretos, symlinks ni submodulos).
 - [ ] Delta desde checkpoint e interdiff tras rebase.
 
 ## E2 a E5

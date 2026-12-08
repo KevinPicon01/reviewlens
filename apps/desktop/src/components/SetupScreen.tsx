@@ -2,17 +2,35 @@ import { useEffect, useState } from "react";
 import type { AppError } from "../bindings/AppError";
 import type { HealthReport } from "../bindings/HealthReport";
 import type { Snapshot } from "../bindings/Snapshot";
+import type { SnapshotSummary } from "../bindings/SnapshotSummary";
 import type { ToolStatus } from "../bindings/ToolStatus";
 import { api, toAppError } from "../lib/api";
 
-type Props = { onImported: (snapshot: Snapshot) => void };
+type Props = { onOpen: (snapshot: Snapshot) => void };
 
-export function SetupScreen({ onImported }: Props) {
+export function SetupScreen({ onOpen }: Props) {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [checking, setChecking] = useState(true);
   const [url, setUrl] = useState("");
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  const [recent, setRecent] = useState<SnapshotSummary[]>([]);
+
+  useEffect(() => {
+    api
+      .listRecent()
+      .then(setRecent)
+      .catch((e) => setError(toAppError(e)));
+  }, []);
+
+  const openRecent = async (id: string) => {
+    setError(null);
+    try {
+      onOpen(await api.openSnapshot(id));
+    } catch (e) {
+      setError(toAppError(e));
+    }
+  };
 
   const check = () => {
     setChecking(true);
@@ -33,7 +51,7 @@ export function SetupScreen({ onImported }: Props) {
     setImporting(true);
     setError(null);
     try {
-      onImported(await api.importPr(url));
+      onOpen(await api.importPr(url));
     } catch (e) {
       setError(toAppError(e));
     } finally {
@@ -42,7 +60,7 @@ export function SetupScreen({ onImported }: Props) {
   };
 
   return (
-    <main className="mx-auto flex h-full max-w-2xl flex-col justify-center gap-8 px-6">
+    <main className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-8 px-6 py-10">
       <header>
         <h1 className="text-2xl font-semibold">ReviewLens</h1>
         <p className="mt-1 text-sm text-zinc-400">
@@ -124,6 +142,33 @@ export function SetupScreen({ onImported }: Props) {
           </p>
         )}
       </form>
+
+      {recent.length > 0 && (
+        <section aria-labelledby="recent-title">
+          <h2 id="recent-title" className="mb-2 text-sm font-medium text-zinc-300">
+            Recientes
+          </h2>
+          <ul className="divide-y divide-zinc-800 rounded-lg border border-zinc-800">
+            {recent.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => openRecent(item.id)}
+                  className="flex w-full items-baseline gap-3 px-3 py-2 text-left text-sm hover:bg-zinc-900"
+                >
+                  <span className="shrink-0 font-mono text-xs text-zinc-500">
+                    {item.owner}/{item.repo}#{item.number}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate" title={item.title}>
+                    {item.title}
+                  </span>
+                  <span className="shrink-0 text-xs text-zinc-500">{item.author}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

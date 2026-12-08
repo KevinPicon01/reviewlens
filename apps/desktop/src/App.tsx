@@ -6,6 +6,6 @@ import { Workspace } from "./components/Workspace";
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
-  if (!snapshot) return <SetupScreen onImported={setSnapshot} />;
-  return <Workspace snapshot={snapshot} onClose={() => setSnapshot(null)} />;
+  if (!snapshot) return <SetupScreen onOpen={setSnapshot} />;
+  return <Workspace snapshot={snapshot} onSnapshot={setSnapshot} onClose={() => setSnapshot(null)} />;
 }
