@@ -28,6 +28,10 @@ use crate::stream;
 /// Herramientas de solo lectura que se entregan al modelo.
 pub const ALLOWED_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 
+/// Con `--json-schema`, la CLI agrega esta herramienta sintetica: solo entrega la
+/// respuesta estructurada, sin acceso a disco ni red.
+const STRUCTURED_TOOLS: &[&str] = &["Read", "Grep", "Glob", "StructuredOutput"];
+
 /// Reglas de permiso acotadas al directorio de trabajo. Sin ruta, `Read` preaprueba
 /// lecturas en cualquier parte del disco (verificado con la CLI real en 2.1.211).
 const SCOPED_ALLOW: &str = "Read(./**),Grep(./**),Glob(./**)";
@@ -210,7 +214,12 @@ impl ClaudeCode {
         });
 
         let pgid = child.id();
-        let terminal = drive(&mut child, spec.stdin, timeout, &cancel, sink).await;
+        let allowed = if req.json_schema.is_some() {
+            STRUCTURED_TOOLS
+        } else {
+            ALLOWED_TOOLS
+        };
+        let terminal = drive(&mut child, spec.stdin, timeout, allowed, &cancel, sink).await;
         terminate_group(pgid, &mut child).await;
         terminal
     }
@@ -303,6 +312,7 @@ async fn drive(
     child: &mut Child,
     prompt: String,
     timeout: Duration,
+    allowed_tools: &[&str],
     cancel: &CancellationToken,
     sink: &mut (dyn FnMut(AgentEvent) + Send),
 ) -> AgentEvent {
@@ -346,7 +356,7 @@ async fn drive(
         match read {
             Ok(LineRead::Line) => {
                 let text = String::from_utf8_lossy(&line);
-                for event in stream::parse_line(&text, ALLOWED_TOOLS) {
+                for event in stream::parse_line(&text, allowed_tools) {
                     if event.is_terminal() {
                         return event;
                     }

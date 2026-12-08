@@ -10,7 +10,8 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Empaquetado macOS con firma ad-hoc (sin Apple Developer).
 - [x] Adaptador de Claude Code: modo no interactivo, streaming JSON, cancelacion, timeout,
   entorno minimo, verificacion del evento init y deteccion de sesion vencida.
-- [ ] Gate real del sandbox (G1-G3): `cargo run -p reviewlens-agents --example verify_sandbox`.
+- [x] Gate real del sandbox (G1-G3) con Claude Code 2.1.211: lecturas acotadas a `./**`, stream crudo sin el secreto, 3 denegaciones (ruta absoluta, `..`, Grep).
+- [x] Analisis real de un PR publico (`cargo run -p reviewlens-app --example analyze_pr -- <url> --model haiku`).
   Requiere sesion valida de `claude`.
 - [ ] Consultas de bandeja (`gh search prs`).
 
@@ -25,7 +26,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
   `refs/reviewlens/pr/N/*` sin tocar ramas del usuario.
 - [x] Diff lado a lado y contexto expandible (lectura de objetos Git por SHA).
 - [x] Vista acotada de archivos para el agente (sin secretos, symlinks ni submodulos).
-- [ ] Delta desde checkpoint e interdiff tras rebase.
+- [x] Delta desde checkpoint e interdiff tras rebase (ver E4).
 
 ## E2: analisis semantico y riesgo
 

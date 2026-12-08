@@ -324,6 +324,27 @@ async fn disallowed_tool_in_init_aborts_the_run() {
     assert_single_terminal(&events);
 }
 
+// Gate real (2.1.211): con --json-schema la CLI agrega la herramienta sintetica
+// StructuredOutput, que solo entrega la respuesta. Se acepta solo si se pidio un schema.
+#[tokio::test]
+async fn structured_output_tool_is_allowed_only_with_schema() {
+    let dir = workdir("structured-tools");
+    let mut req = request(dir.path());
+    req.json_schema = Some("{}".into());
+    let events = run_collect(&fake(), req, CancellationToken::new()).await;
+    assert!(
+        matches!(events.last(), Some(AgentEvent::Completed { .. })),
+        "{events:?}"
+    );
+
+    let events = run_collect(&fake(), request(dir.path()), CancellationToken::new()).await;
+    assert_eq!(
+        error_code(&events),
+        Some(ErrorCode::PolicyViolation),
+        "{events:?}"
+    );
+}
+
 #[tokio::test]
 async fn cancel_terminates_process_group() {
     let dir = workdir("hang");
