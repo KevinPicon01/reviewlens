@@ -19,6 +19,8 @@ import type { CodeContext } from "../bindings/CodeContext";
 import type { HealthReport } from "../bindings/HealthReport";
 import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
+import type { Checkpoint } from "../bindings/Checkpoint";
+import type { ReviewDelta } from "../bindings/ReviewDelta";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 
@@ -89,4 +91,10 @@ export const reviewApi = {
   publish: (snapshotId: string, event: ReviewEvent, body: string, payloadHash: string) =>
     invoke<Publication>("publish_review", { snapshotId, event, body, payloadHash }),
   publications: (snapshotId: string) => invoke<Publication[]>("publications", { snapshotId }),
+};
+
+export const deltaApi = {
+  refresh: (snapshotId: string) => invoke<Snapshot>("refresh_pr", { snapshotId }),
+  delta: (snapshotId: string) => invoke<ReviewDelta>("review_delta", { snapshotId }),
+  markReviewed: (snapshotId: string) => invoke<Checkpoint>("mark_snapshot_reviewed", { snapshotId }),
 };

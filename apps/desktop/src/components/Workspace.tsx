@@ -12,9 +12,10 @@ import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
-import { analysisApi, api, reviewApi, toAppError } from "../lib/api";
+import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
 import { ChatPanel } from "./ChatPanel";
+import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
@@ -45,7 +46,9 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<DiffMode>("unified");
   const [status, setStatus] = useState<WorkspaceStatus | null>(null);
-  const [tab, setTab] = useState<"blocks" | "files">("blocks");
+  const [tab, setTab] = useState<"blocks" | "files" | "delta">("blocks");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [selectedBlock, setSelectedBlock] = useState(-1);
   const file = files[selected];
@@ -84,6 +87,25 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
     const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
     await reviewApi.setBlockState(snapshot.id, blockId, next).catch(() => undefined);
     loadReview();
+  };
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshNote(null);
+    try {
+      const fresh = await deltaApi.refresh(snapshot.id);
+      if (fresh.id === snapshot.id) {
+        setRefreshNote("El PR no cambio desde que lo importaste.");
+      } else {
+        setRefreshNote(`Nuevo head ${fresh.meta.headSha.slice(0, 7)}.`);
+        setSelected(0);
+        setTab("delta");
+        onSnapshot(fresh);
+      }
+    } catch (e) {
+      setRefreshNote(toAppError(e).message);
+    } finally {
+      setRefreshing(false);
+    }
   };
   const pendingDrafts = drafts.filter((d) => d.status === "pending").length;
 
@@ -182,6 +204,15 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </button>
         <button
           type="button"
+          onClick={refresh}
+          disabled={refreshing}
+          title={refreshNote ?? "Trae el estado actual del PR desde GitHub"}
+          className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-50"
+        >
+          {refreshing ? "Actualizando..." : "Actualizar PR"}
+        </button>
+        <button
+          type="button"
           onClick={() => setReviewing(true)}
           className="rounded-md bg-emerald-700 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-600"
         >
@@ -196,6 +227,11 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </button>
       </header>
 
+      {refreshNote && (
+        <p role="status" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-zinc-300">
+          {refreshNote}
+        </p>
+      )}
       <WorkspaceBanner
         snapshot={snapshot}
         status={status}
@@ -209,7 +245,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Navegacion del PR" className="flex w-80 shrink-0 flex-col border-r border-zinc-800">
           <div role="tablist" className="flex border-b border-zinc-800 text-xs">
-            {(["blocks", "files"] as const).map((t) => (
+            {(["blocks", "files", "delta"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -218,12 +254,21 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                 onClick={() => setTab(t)}
                 className={`flex-1 px-3 py-2 ${tab === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
               >
-                {t === "blocks" ? `Bloques${analysis ? ` (${analysis.blocks.length})` : ""}` : `Archivos (${files.length})`}
+                {t === "blocks"
+                  ? `Bloques${analysis ? ` (${analysis.blocks.length})` : ""}`
+                  : t === "files"
+                    ? `Archivos (${files.length})`
+                    : "Delta"}
               </button>
             ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {tab === "blocks" ? (
+            {tab === "delta" ? (
+              <p className="p-3 text-xs text-zinc-400">
+                Cambios desde la ultima vez que marcaste el PR como revisado. Usa Actualizar PR para traer nuevos
+                commits.
+              </p>
+            ) : tab === "blocks" ? (
               <>
                 <AnalyzeButton
                   snapshotId={snapshot.id}
@@ -278,7 +323,14 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </nav>
 
         <main className="min-w-0 flex-1 overflow-auto">
-          {tab === "blocks" ? (
+          {tab === "delta" ? (
+            <DeltaPanel
+              key={snapshot.id}
+              snapshotId={snapshot.id}
+              mode={mode}
+              statusLabel={(f) => STATUS_LABEL[f.status]}
+            />
+          ) : tab === "blocks" ? (
             analysis ? (
               block ? (
                 <BlockView

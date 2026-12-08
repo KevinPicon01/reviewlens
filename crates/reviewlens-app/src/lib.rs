@@ -11,9 +11,10 @@ use tokio_util::sync::CancellationToken;
 
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
-    ChatMessage, ChatSession, CodeContext, Draft, DraftInput, DraftStatus, ErrorCode, FileStatus,
-    MessageStatus, PrRef, Publication, PublicationStatus, Reference, RemoteReview, ReviewEvent,
-    ReviewPreview, Role, Selection, Side, Snapshot, WorkspaceStatus, context_target,
+    ChatMessage, ChatSession, Checkpoint, CodeContext, DeltaMode, Draft, DraftInput, DraftStatus,
+    ErrorCode, FileChange, FileStatus, LineKind, MessageStatus, PrRef, Publication,
+    PublicationStatus, Reference, RemoteReview, ReviewDelta, ReviewEvent, ReviewPreview, Role,
+    Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
@@ -834,12 +835,143 @@ impl App {
             })?;
         repo.fetch_pr_from(&remote, snapshot.pr.number, &snapshot.meta.base_ref_name)
             .await?;
+        repo.pin_head(snapshot.pr.number, &snapshot.meta.head_sha)
+            .await?;
         snapshot.merge_base = Some(
             repo.merge_base(&snapshot.meta.base_sha, &snapshot.meta.head_sha)
                 .await?,
         );
         self.store.save_snapshot(&mut snapshot).await?;
         Ok(snapshot)
+    }
+
+    /// Marca el snapshot como revisado por completo (solo por accion explicita) y libera
+    /// las refs propias de heads anteriores, que ya no se usan para calcular deltas.
+    pub async fn mark_snapshot_reviewed(
+        &self,
+        snapshot_id: &str,
+        identity: Option<String>,
+    ) -> Result<Checkpoint, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let checkpoint = Checkpoint {
+            id: uuid::Uuid::new_v4().to_string(),
+            snapshot_id: snapshot.id.clone(),
+            head_sha: snapshot.meta.head_sha.clone(),
+            base_sha: snapshot.meta.base_sha.clone(),
+            merge_base: snapshot.merge_base.clone(),
+            diff_hash: snapshot.diff_hash.clone(),
+            identity,
+            reviewed_at: now_rfc3339(),
+        };
+        self.store
+            .save_checkpoint(&snapshot.pr, &checkpoint)
+            .await?;
+        if let Some(repo) = self.linked_repo(&snapshot).await? {
+            let keep = self.store.heads_since(&snapshot.pr, &snapshot.id).await?;
+            let number = snapshot.pr.number;
+            for sha in repo.pinned_heads(number).await.unwrap_or_default() {
+                if !keep.contains(&sha) {
+                    // Si falla, la ref queda y se reintenta en el proximo checkpoint.
+                    let _ = repo.unpin_head(number, &sha).await;
+                }
+            }
+        }
+        Ok(checkpoint)
+    }
+
+    /// Cambios desde el ultimo checkpoint del PR. Delta manual: no reagrupa ni analiza.
+    pub async fn review_delta(&self, snapshot_id: &str) -> Result<ReviewDelta, AppError> {
+        let current = self.snapshot(snapshot_id).await?;
+        let mut delta = ReviewDelta {
+            mode: DeltaMode::Full,
+            checkpoint: None,
+            snapshot_id: current.id.clone(),
+            files: current.files.clone(),
+            unchanged_paths: Vec::new(),
+            removed_paths: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let Some(checkpoint) = self.store.latest_checkpoint(&current.pr).await? else {
+            delta.warnings.push(
+                "Aun no marcaste una revision completa de este PR: se muestra el diff completo."
+                    .into(),
+            );
+            return Ok(delta);
+        };
+        delta.checkpoint = Some(checkpoint.clone());
+        if checkpoint.head_sha == current.meta.head_sha && checkpoint.diff_hash == current.diff_hash
+        {
+            delta.mode = DeltaMode::Same;
+            delta.files.clear();
+            return Ok(delta);
+        }
+
+        let previous = self.snapshot(&checkpoint.snapshot_id).await?;
+        let comparison = compare_patches(&previous.files, &current.files);
+        delta.unchanged_paths = comparison.unchanged;
+        delta.removed_paths = comparison.removed;
+
+        if previous.meta.base_ref_name != current.meta.base_ref_name {
+            delta.warnings.push(format!(
+                "La rama destino cambio ({} -> {}): se muestra el diff completo.",
+                previous.meta.base_ref_name, current.meta.base_ref_name
+            ));
+            return Ok(delta);
+        }
+        let (Some(old_base), Some(new_base)) = (&checkpoint.merge_base, &current.merge_base) else {
+            delta.warnings.push(
+                "No se conoce el merge-base: vincula el repositorio y descarga los commits para ver solo lo nuevo. Se muestra el diff completo."
+                    .into(),
+            );
+            return Ok(delta);
+        };
+        if old_base != new_base {
+            delta.mode = DeltaMode::Interdiff;
+            delta.files = comparison.changed;
+            delta.warnings.push(
+                "La base del PR cambio (rebase o merge de la rama destino): se comparan los cambios del PR archivo por archivo. Revisa el diff completo si algo no cuadra."
+                    .into(),
+            );
+            return Ok(delta);
+        }
+
+        let old_head = &checkpoint.head_sha;
+        let new_head = &current.meta.head_sha;
+        let repo = match self.linked_repo(&current).await? {
+            Some(repo)
+                if matches!(repo.has_commit(old_head).await, Ok(true))
+                    && matches!(repo.has_commit(new_head).await, Ok(true)) =>
+            {
+                repo
+            }
+            _ => {
+                delta.warnings.push(
+                    "Descarga los commits del PR para ver solo lo nuevo desde tu ultima revision. Se muestra el diff completo."
+                        .into(),
+                );
+                return Ok(delta);
+            }
+        };
+        let bytes = repo.diff_commits(old_head, new_head).await?;
+        match reviewlens_diff::parse(&bytes) {
+            Ok(files) => {
+                delta.mode = DeltaMode::Head;
+                delta.files = files;
+            }
+            Err(_) => {
+                delta.warnings.push(
+                    "No se pudo leer el delta entre commits. Se muestra el diff completo.".into(),
+                );
+                return Ok(delta);
+            }
+        }
+        if !repo.is_ancestor(old_head, new_head).await.unwrap_or(true) {
+            delta.warnings.push(format!(
+                "El PR tuvo un force-push: la historia quedo reescrita desde tu ultima revision ({}). El delta compara ambos heads directamente.",
+                short(old_head)
+            ));
+        }
+        Ok(delta)
     }
 
     /// Lineas reales de un lado de un archivo del snapshot.
@@ -950,4 +1082,56 @@ async fn find_remote_review<G: GitHub>(
                     .is_none_or(|me| r.user.eq_ignore_ascii_case(me))
         })
     })
+}
+
+struct PatchComparison {
+    changed: Vec<FileChange>,
+    unchanged: Vec<String>,
+    removed: Vec<String>,
+}
+
+/// Compara los parches del PR archivo por archivo: mismas rutas, estado y lineas
+/// agregadas/eliminadas. Ignora numeros de linea y contexto, que cambian con un rebase.
+fn compare_patches(previous: &[FileChange], current: &[FileChange]) -> PatchComparison {
+    fn signature(file: &FileChange) -> impl PartialEq + '_ {
+        let lines: Vec<(bool, &str)> = file
+            .hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| l.kind != LineKind::Context)
+            .map(|l| (l.kind == LineKind::Add, l.content.as_str()))
+            .collect();
+        (
+            file.status,
+            file.old_path.as_deref(),
+            file.new_path.as_deref(),
+            file.binary,
+            file.mode_change.as_deref(),
+            lines,
+        )
+    }
+    let mut comparison = PatchComparison {
+        changed: Vec::new(),
+        unchanged: Vec::new(),
+        removed: Vec::new(),
+    };
+    for file in current {
+        let path = file.display_path();
+        let same = previous
+            .iter()
+            .find(|p| p.display_path() == path)
+            .is_some_and(|p| signature(p) == signature(file));
+        if same {
+            comparison.unchanged.push(path.to_string());
+        } else {
+            comparison.changed.push(file.clone());
+        }
+    }
+    for file in previous {
+        let path = file.display_path();
+        if !current.iter().any(|c| c.display_path() == path) {
+            comparison.removed.push(path.to_string());
+        }
+    }
+    comparison
 }

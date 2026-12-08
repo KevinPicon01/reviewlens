@@ -459,3 +459,21 @@ async fn remote_matching_uses_configured_url_not_rewritten() {
     repo.fetch_pr(7, "main").await.unwrap();
     assert!(repo.has_commit(&f.head).await.unwrap());
 }
+
+// Contrato E4b, caso 13
+#[tokio::test]
+async fn pin_and_unpin_reject_invalid_shas() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    let repo = GitRepo::open(dir.path()).await.unwrap();
+    for bad in ["zz", "refs/heads/main", "-d", "../x"] {
+        assert_eq!(
+            repo.pin_head(7, bad).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            repo.unpin_head(7, bad).await.unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
+}

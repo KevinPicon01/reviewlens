@@ -140,6 +140,88 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Retiene el commit con una ref propia, para poder calcular deltas aunque el PR
+    /// reciba un force-push. Nunca toca ramas del usuario.
+    pub async fn pin_head(&self, number: u32, sha: &str) -> Result<(), AppError> {
+        validate_sha(sha)?;
+        self.ok(
+            &["update-ref", &pin_ref(number, sha), sha],
+            Limits::default(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn unpin_head(&self, number: u32, sha: &str) -> Result<(), AppError> {
+        validate_sha(sha)?;
+        self.ok(
+            &["update-ref", "-d", &pin_ref(number, sha)],
+            Limits::default(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// SHA fijados para un PR.
+    pub async fn pinned_heads(&self, number: u32) -> Result<Vec<String>, AppError> {
+        let prefix = format!("refs/reviewlens/pr/{number}/sha/");
+        let out = self
+            .ok(
+                &["for-each-ref", "--format=%(refname)", &prefix],
+                Limits::default(),
+            )
+            .await?;
+        Ok(out
+            .stdout_text()
+            .lines()
+            .filter_map(|r| r.strip_prefix(&prefix))
+            .filter(|sha| validate_sha(sha).is_ok())
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// `true` si `ancestor` es ancestro de (o igual a) `descendant`.
+    pub async fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, AppError> {
+        validate_sha(ancestor)?;
+        validate_sha(descendant)?;
+        let out = self
+            .raw(
+                &["merge-base", "--is-ancestor", ancestor, descendant],
+                Limits::default(),
+            )
+            .await?;
+        Ok(out.success)
+    }
+
+    /// Diff unificado entre dos commits, con renombres y prefijos fijos.
+    pub async fn diff_commits(&self, from: &str, to: &str) -> Result<Vec<u8>, AppError> {
+        validate_sha(from)?;
+        validate_sha(to)?;
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            max_stdout: 64 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let out = self
+            .ok(
+                &[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--find-renames",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    from,
+                    to,
+                    "--",
+                ],
+                limits,
+            )
+            .await?;
+        Ok(out.stdout)
+    }
+
     pub async fn merge_base(&self, a: &str, b: &str) -> Result<String, AppError> {
         validate_sha(a)?;
         validate_sha(b)?;
@@ -231,6 +313,10 @@ impl GitRepo {
         full.extend_from_slice(args);
         exec::run(&self.git, &full, limits).await
     }
+}
+
+fn pin_ref(number: u32, sha: &str) -> String {
+    format!("refs/reviewlens/pr/{number}/sha/{sha}")
 }
 
 /// Verifica si una URL de remote (https, ssh o scp-like) apunta a `github.com/{owner}/{repo}`.

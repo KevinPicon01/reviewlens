@@ -8,6 +8,7 @@ pub mod agent;
 pub mod analysis;
 pub mod chat;
 pub mod context;
+pub mod delta;
 pub mod diff;
 pub mod error;
 pub mod health;
@@ -21,6 +22,7 @@ pub use analysis::{
 };
 pub use chat::{ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Role, Selection};
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
+pub use delta::{Checkpoint, DeltaMode, ReviewDelta};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
 pub use health::{AgentInfo, AgentKind, HealthReport, ToolStatus};

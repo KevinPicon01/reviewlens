@@ -54,7 +54,11 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Vista previa exacta del payload (hash) y confirmacion explicita antes de publicar.
 - [x] Publicacion via `gh api` con stdin; verificacion del head antes y despues; sin doble publicacion.
 - [x] Timeout: reconciliacion contra las reviews remotas (mismo usuario, commit y cuerpo) o estado Desconocido.
-- [ ] Refrescar el PR en un snapshot nuevo, delta entre SHA y limpieza de refs.
+- [x] Actualizar PR crea un snapshot nuevo; checkpoint explicito ("revisado hasta aqui").
+- [x] Delta desde el checkpoint: entre heads (aviso de force-push), interdiff por archivo tras rebase, o diff completo con el motivo.
+- [x] Archivos con el mismo cambio ya revisado y archivos que salieron del PR.
+- [x] Refs propias por SHA (`refs/reviewlens/pr/<n>/sha/`), liberadas al avanzar el checkpoint.
+- [ ] Limpieza por PR cerrado (30 dias) y reconciliacion de refs huerfanas al iniciar (E5).
 - [x] Al iniciar, las publicaciones Pendientes pasan a Desconocidas; reintentar el mismo contenido verifica primero en GitHub.
 
 ## E5

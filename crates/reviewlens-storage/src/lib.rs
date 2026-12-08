@@ -8,8 +8,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use reviewlens_core::{
-    Analysis, AppError, BlockReview, BlockState, ChatMessage, ChatSession, Draft, ErrorCode,
-    Publication, PublicationStatus, Snapshot, SnapshotSummary,
+    Analysis, AppError, BlockReview, BlockState, ChatMessage, ChatSession, Checkpoint, Draft,
+    ErrorCode, PrRef, Publication, PublicationStatus, Snapshot, SnapshotSummary,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -518,6 +518,63 @@ impl Store {
             .iter()
             .map(|r| from_json(&r.get::<String, _>("payload")))
             .collect()
+    }
+
+    pub async fn save_checkpoint(
+        &self,
+        pr: &PrRef,
+        checkpoint: &Checkpoint,
+    ) -> Result<(), AppError> {
+        sqlx::query(
+            "INSERT INTO checkpoints (id, owner, repo, number, snapshot_id, reviewed_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&checkpoint.id)
+        .bind(pr.owner.to_lowercase())
+        .bind(pr.repo.to_lowercase())
+        .bind(pr.number)
+        .bind(&checkpoint.snapshot_id)
+        .bind(&checkpoint.reviewed_at)
+        .bind(to_json(checkpoint)?)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Ultimo checkpoint del PR, si existe.
+    pub async fn latest_checkpoint(&self, pr: &PrRef) -> Result<Option<Checkpoint>, AppError> {
+        sqlx::query(
+            "SELECT payload FROM checkpoints WHERE owner = ? AND repo = ? AND number = ? \
+             ORDER BY reviewed_at DESC, rowid DESC LIMIT 1",
+        )
+        .bind(pr.owner.to_lowercase())
+        .bind(pr.repo.to_lowercase())
+        .bind(pr.number)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?
+        .map(|r| from_json(&r.get::<String, _>("payload")))
+        .transpose()
+    }
+
+    /// Heads de los snapshots del PR guardados desde `snapshot_id` (incluido).
+    pub async fn heads_since(
+        &self,
+        pr: &PrRef,
+        snapshot_id: &str,
+    ) -> Result<Vec<String>, AppError> {
+        let rows = sqlx::query(
+            "SELECT head_sha FROM snapshots WHERE owner = ? AND repo = ? AND number = ? \
+             AND rowid >= (SELECT rowid FROM snapshots WHERE id = ?)",
+        )
+        .bind(pr.owner.to_lowercase())
+        .bind(pr.repo.to_lowercase())
+        .bind(pr.number)
+        .bind(snapshot_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(rows.iter().map(|r| r.get("head_sha")).collect())
     }
 
     pub fn pool(&self) -> &SqlitePool {

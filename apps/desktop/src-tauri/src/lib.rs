@@ -7,11 +7,12 @@ use std::sync::Mutex;
 
 use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
-use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner};
+use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
-    ChatMessage, ChatSession, CodeContext, Draft, DraftInput, ErrorCode, HealthReport, Publication,
-    ReviewEvent, ReviewPreview, Selection, Side, Snapshot, SnapshotSummary, WorkspaceStatus,
+    ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
+    Publication, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
+    SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
@@ -342,6 +343,31 @@ async fn publications(
     app.publications(&snapshot_id).await
 }
 
+/// Vuelve a importar el PR: un head o diff distinto crea un snapshot nuevo e inmutable.
+#[tauri::command]
+async fn refresh_pr(app: State<'_, App>, snapshot_id: String) -> Result<Snapshot, AppError> {
+    let current = app.snapshot(&snapshot_id).await?;
+    let fresh = Gh::locate()?.import(&current.pr).await?;
+    app.register_snapshot(fresh).await
+}
+
+#[tauri::command]
+async fn review_delta(app: State<'_, App>, snapshot_id: String) -> Result<ReviewDelta, AppError> {
+    app.review_delta(&snapshot_id).await
+}
+
+#[tauri::command]
+async fn mark_snapshot_reviewed(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Checkpoint, AppError> {
+    let identity = match Gh::locate() {
+        Ok(gh) => gh.account().await.ok(),
+        Err(_) => None,
+    };
+    app.mark_snapshot_reviewed(&snapshot_id, identity).await
+}
+
 fn internal(message: &str) -> AppError {
     AppError::new(ErrorCode::Internal, message)
 }
@@ -380,6 +406,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_health,
+            refresh_pr,
+            review_delta,
+            mark_snapshot_reviewed,
             set_agent,
             open_agent_login,
             import_pr,

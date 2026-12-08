@@ -13,6 +13,7 @@ workspace = true
 reviewlens-agents = { version = "0.1.0", path = "../reviewlens-agents" }
 reviewlens-analysis = { version = "0.1.0", path = "../reviewlens-analysis" }
 reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+reviewlens-diff = { version = "0.1.0", path = "../reviewlens-diff" }
 reviewlens-git = { version = "0.1.0", path = "../reviewlens-git" }
 reviewlens-github = { version = "0.1.0", path = "../reviewlens-github" }
 reviewlens-review = { version = "0.1.0", path = "../reviewlens-review" }
@@ -23,6 +24,5 @@ tokio-util = "0.7.20"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
-reviewlens-diff = { path = "../reviewlens-diff" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt", "macros"] }
