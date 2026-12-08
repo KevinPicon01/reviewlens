@@ -20,3 +20,10 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Builds de desarrollo livianos en disco: sin info de depuracion completa.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
