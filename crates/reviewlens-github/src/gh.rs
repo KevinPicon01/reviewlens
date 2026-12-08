@@ -4,8 +4,8 @@ use std::time::Duration;
 use reviewlens_core::{AppError, ErrorCode, PrRef, PullRequestMeta, Snapshot};
 use serde::Deserialize;
 
-use crate::exec::{self, CommandOutput, Limits};
-use crate::tools;
+use reviewlens_process::exec::{self, CommandOutput, Limits};
+use reviewlens_process::tools;
 
 /// Limite inicial de diff textual (seccion 04 de la especificacion).
 pub const MAX_DIFF_BYTES: usize = 5 * 1024 * 1024;

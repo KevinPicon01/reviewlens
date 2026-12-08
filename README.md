@@ -66,7 +66,9 @@ apps/desktop/            React + Vite (src/) y composicion Tauri (src-tauri/)
 apps/desktop/src/bindings/  Tipos TS generados desde Rust con ts-rs (no editar a mano)
 crates/reviewlens-core/  Modelo de dominio, sin Tauri ni I/O
 crates/reviewlens-diff/  Parser determinista de diffs de Git
-crates/reviewlens-github/ Adaptador gh: URLs, procesos acotados, metadata y diff
+crates/reviewlens-process/ Procesos externos acotados y resolucion de ejecutables
+crates/reviewlens-github/ Adaptador gh: URLs de PR, metadata y diff
+crates/reviewlens-agents/ Adaptador de Claude Code en modo de solo lectura
 docs/                    Roadmap y documentacion tecnica
 ```
 

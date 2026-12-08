@@ -78,7 +78,11 @@ export function SetupScreen({ onImported }: Props) {
               }
               warn={health.gh.found && !health.ghAccount}
             />
-            <ToolRow tool={health.agent} optional />
+            <ToolRow
+              tool={health.agent}
+              optional
+              warn={health.agent.found && health.agentLoggedIn === false}
+            />
           </ul>
         ) : (
           <p className="text-sm text-zinc-500">{checking ? "Verificando..." : "Sin datos."}</p>

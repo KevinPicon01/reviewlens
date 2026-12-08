@@ -3,10 +3,9 @@
 //! La autenticacion la gestiona `gh`: este crate nunca lee ni guarda tokens. Todos los
 //! procesos se ejecutan sin shell, con argumentos validados, timeout y salida acotada.
 
-pub mod exec;
 pub mod gh;
 pub mod pr_url;
-pub mod tools;
 
 pub use gh::Gh;
 pub use pr_url::parse_pr_url;
+pub use reviewlens_process::{exec, tools};

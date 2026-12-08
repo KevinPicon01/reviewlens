@@ -4,11 +4,13 @@
 //! Los tipos marcados con `#[ts(export)]` son el contrato con la UI: se exportan a
 //! `apps/desktop/src/bindings` al correr `cargo test`.
 
+pub mod agent;
 pub mod diff;
 pub mod error;
 pub mod health;
 pub mod pr;
 
+pub use agent::AgentEvent;
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
 pub use health::{HealthReport, ToolStatus};

@@ -12,11 +12,11 @@ workspace = true
 [dependencies]
 reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
 reviewlens-diff = { version = "0.1.0", path = "../reviewlens-diff" }
+reviewlens-process = { version = "0.1.0", path = "../reviewlens-process" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
-tokio = { version = "1.54.1", features = ["process", "time", "io-util", "macros", "rt"] }
 url = "2.5.9"
 
 [dev-dependencies]

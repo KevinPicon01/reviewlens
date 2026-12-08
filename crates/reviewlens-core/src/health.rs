@@ -23,4 +23,6 @@ pub struct HealthReport {
     /// Cuenta activa de gh, si esta autenticado.
     pub gh_account: Option<String>,
     pub agent: ToolStatus,
+    /// Sesion del agente: `None` si no se pudo determinar.
+    pub agent_logged_in: Option<bool>,
 }

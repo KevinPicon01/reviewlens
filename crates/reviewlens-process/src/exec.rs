@@ -48,20 +48,42 @@ impl CommandOutput {
 ///
 /// El proceso hereda el entorno del usuario (gh necesita su configuracion para
 /// autenticarse) y corre en su propio grupo de procesos. Al exceder el timeout o el
-/// limite de salida se termina el proceso.
-// TODO(E0): para adaptadores de agente, terminar el grupo completo de procesos y usar
-// un entorno minimo; gh no lanza descendientes de larga duracion.
+/// limite de salida se termina el proceso. Para procesos con descendientes de larga
+/// duracion (agentes), usar el adaptador correspondiente, que termina el grupo completo.
 pub async fn run(program: &Path, args: &[&str], limits: Limits) -> Result<CommandOutput, AppError> {
+    run_with(program, args, None, None, limits).await
+}
+
+/// Como [`run`], con entorno exacto (`env`, que reemplaza al heredado) y directorio de
+/// trabajo opcionales.
+pub async fn run_with(
+    program: &Path,
+    args: &[&str],
+    env: Option<&[(String, String)]>,
+    cwd: Option<&Path>,
+    limits: Limits,
+) -> Result<CommandOutput, AppError> {
     let mut command = Command::new(program);
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("NO_COLOR", "1")
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
         .kill_on_drop(true);
+    match env {
+        Some(vars) => {
+            command.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
+        }
+        None => {
+            command
+                .env("NO_COLOR", "1")
+                .env("GH_PROMPT_DISABLED", "1")
+                .env("GH_NO_UPDATE_NOTIFIER", "1");
+        }
+    }
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
     #[cfg(unix)]
     command.process_group(0);
 

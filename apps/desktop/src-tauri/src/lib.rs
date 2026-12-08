@@ -1,20 +1,19 @@
 //! Composicion e IPC de Tauri. La logica vive en los crates de `crates/`; aqui solo se
 //! exponen comandos tipados al WebView. La UI nunca ejecuta procesos ni ve credenciales.
 
-use reviewlens_core::{AppError, HealthReport, Snapshot};
+use reviewlens_agents::claude_code::ClaudeCode;
+use reviewlens_core::{AppError, HealthReport, Snapshot, ToolStatus};
 use reviewlens_github::{Gh, parse_pr_url, tools};
 
 const GIT_HINT: &str = "Instala Git (xcode-select --install o brew install git).";
-const AGENT_HINT: &str =
-    "Instala Claude Code y verifica que `claude --version` funcione en la terminal.";
 
 /// Verifica las herramientas externas que necesita la app.
 #[tauri::command]
 async fn get_health() -> HealthReport {
-    let (git, gh, agent) = tokio::join!(
+    let (git, gh, (agent, agent_logged_in)) = tokio::join!(
         tools::probe("git", &["--version"], GIT_HINT),
         tools::probe("gh", &["--version"], Gh::install_hint()),
-        tools::probe("claude", &["--version"], AGENT_HINT),
+        probe_agent(),
     );
     let gh_account = match Gh::locate() {
         Ok(client) => client
@@ -29,7 +28,31 @@ async fn get_health() -> HealthReport {
         gh,
         gh_account,
         agent,
+        agent_logged_in,
     }
+}
+
+/// Estado del agente, incluida su sesion (`claude auth status`), sin llamar al modelo.
+async fn probe_agent() -> (ToolStatus, Option<bool>) {
+    let Some(agent) = ClaudeCode::locate() else {
+        let status = ToolStatus {
+            name: "claude".into(),
+            found: false,
+            path: None,
+            version: None,
+            detail: Some(ClaudeCode::install_hint().into()),
+        };
+        return (status, None);
+    };
+    let probe = agent.probe().await;
+    let status = ToolStatus {
+        name: "claude".into(),
+        found: probe.found,
+        path: probe.path,
+        version: probe.version,
+        detail: probe.detail,
+    };
+    (status, probe.logged_in)
 }
 
 /// Importa un PR por URL y devuelve su snapshot con el diff parseado.

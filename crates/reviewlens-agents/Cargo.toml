@@ -1,0 +1,25 @@
+[package]
+name = "reviewlens-agents"
+description = "Adaptadores de agentes (BYOA). Primero: Claude Code en modo de solo lectura."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix = { version = "0.32.0", features = ["signal", "process"] }
+reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+reviewlens-process = { version = "0.1.0", path = "../reviewlens-process" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["process", "time", "io-util", "macros", "rt", "sync"] }
+tokio-util = "0.7.20"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+nix = { version = "0.32.0", features = ["signal", "process"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt", "macros", "time", "rt-multi-thread"] }

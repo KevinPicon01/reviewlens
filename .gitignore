@@ -22,3 +22,6 @@ apps/desktop/src-tauri/gen/schemas/
 .env.*
 *.sqlite
 *.sqlite-*
+
+# Contratos de test-first y notas de trabajo locales
+tmp/

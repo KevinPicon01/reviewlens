@@ -5,4 +5,8 @@ export type HealthReport = { git: ToolStatus, gh: ToolStatus,
 /**
  * Cuenta activa de gh, si esta autenticado.
  */
-ghAccount: string | null, agent: ToolStatus, };
+ghAccount: string | null, agent: ToolStatus, 
+/**
+ * Sesion del agente: `None` si no se pudo determinar.
+ */
+agentLoggedIn: boolean | null, };

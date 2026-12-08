@@ -13,6 +13,8 @@ pub enum ErrorCode {
     OutputTooLarge,
     ExternalCommandFailed,
     ParseError,
+    /// El agente intento operar fuera de la politica de solo lectura.
+    PolicyViolation,
     Internal,
 }
 
