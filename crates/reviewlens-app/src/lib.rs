@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, CodeContext, Draft, DraftInput, DraftStatus, ErrorCode, FileStatus,
-    MessageStatus, Publication, PublicationStatus, Reference, ReviewEvent, ReviewPreview, Role,
-    Selection, Side, Snapshot, WorkspaceStatus, context_target,
+    MessageStatus, PrRef, Publication, PublicationStatus, Reference, RemoteReview, ReviewEvent,
+    ReviewPreview, Role, Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
@@ -634,6 +634,21 @@ impl App {
             )));
         }
 
+        // Un intento Desconocido con el mismo contenido pudo haber llegado: se verifica
+        // antes de enviar de nuevo para no duplicar la review.
+        if let Some(unknown) = previous
+            .iter()
+            .find(|p| p.payload_hash == payload.hash && p.status == PublicationStatus::Unknown)
+            && let Some(review) =
+                find_remote_review(github, &snapshot.pr, head, &payload.body).await
+        {
+            let mut publication = unknown.clone();
+            publication.message = None;
+            return self
+                .finish_publication(github, &snapshot, head, publication, review, drafts)
+                .await;
+        }
+
         let mut publication = Publication {
             id: uuid::Uuid::new_v4().to_string(),
             snapshot_id: snapshot.id.clone(),
@@ -651,20 +666,7 @@ impl App {
         let remote = match github.post_review(&snapshot.pr, &payload.json).await {
             Ok(review) => Some(review),
             Err(e) if e.code == ErrorCode::Timeout => {
-                let identity = github.account().await.ok();
-                let found = github
-                    .list_reviews(&snapshot.pr)
-                    .await
-                    .ok()
-                    .and_then(|reviews| {
-                        reviews.into_iter().find(|r| {
-                            &r.commit_id == head
-                                && r.body == payload.body
-                                && identity
-                                    .as_ref()
-                                    .is_none_or(|me| r.user.eq_ignore_ascii_case(me))
-                        })
-                    });
+                let found = find_remote_review(github, &snapshot.pr, head, &payload.body).await;
                 if found.is_none() {
                     publication.status = PublicationStatus::Unknown;
                     publication.message = Some(
@@ -682,33 +684,67 @@ impl App {
         };
 
         if let Some(review) = remote {
-            publication.status = PublicationStatus::Published;
-            publication.remote_id = Some(review.id);
-            publication.html_url = review.html_url;
-            for draft in drafts {
-                let version = draft.version;
-                let done = Draft {
-                    status: DraftStatus::Published,
-                    version: version + 1,
-                    updated_at: now_rfc3339(),
-                    ..draft
-                };
-                self.store.replace_draft(&done, version).await?;
-            }
-            match github.head_sha(&snapshot.pr).await {
-                Ok(after) if &after != head => publication.warnings.push(format!(
-                    "El PR recibio un nuevo commit ({}) durante la publicacion; la revision quedo sobre {}.",
-                    short(&after),
-                    short(head)
-                )),
-                Ok(_) => {}
-                Err(_) => publication
-                    .warnings
-                    .push("No se pudo verificar el head despues de publicar.".into()),
-            }
+            return self
+                .finish_publication(github, &snapshot, head, publication, review, drafts)
+                .await;
         }
         self.store.save_publication(&publication).await?;
         Ok(publication)
+    }
+
+    /// Marca publicada la revision y sus borradores, y avisa si el head cambio.
+    async fn finish_publication<G: GitHub>(
+        &self,
+        github: &G,
+        snapshot: &Snapshot,
+        head: &str,
+        mut publication: Publication,
+        review: RemoteReview,
+        drafts: Vec<Draft>,
+    ) -> Result<Publication, AppError> {
+        publication.status = PublicationStatus::Published;
+        publication.remote_id = Some(review.id);
+        publication.html_url = review.html_url;
+        for draft in drafts {
+            let version = draft.version;
+            let done = Draft {
+                status: DraftStatus::Published,
+                version: version + 1,
+                updated_at: now_rfc3339(),
+                ..draft
+            };
+            self.store.replace_draft(&done, version).await?;
+        }
+        match github.head_sha(&snapshot.pr).await {
+            Ok(after) if after != head => publication.warnings.push(format!(
+                "El PR recibio un nuevo commit ({}) durante la publicacion; la revision quedo sobre {}.",
+                short(&after),
+                short(head)
+            )),
+            Ok(_) => {}
+            Err(_) => publication
+                .warnings
+                .push("No se pudo verificar el head despues de publicar.".into()),
+        }
+        self.store.save_publication(&publication).await?;
+        Ok(publication)
+    }
+
+    /// Al iniciar: un intento que quedo Pendiente no se sabe si llego a GitHub.
+    pub async fn recover_publications(&self) -> Result<usize, AppError> {
+        let stuck = self
+            .store
+            .publications_with_status(&PublicationStatus::Pending)
+            .await?;
+        for mut publication in stuck.iter().cloned() {
+            publication.status = PublicationStatus::Unknown;
+            publication.message = Some(
+                "La app se cerro durante la publicacion. Se verificara contra GitHub antes de reintentar."
+                    .into(),
+            );
+            self.store.save_publication(&publication).await?;
+        }
+        Ok(stuck.len())
     }
 
     pub async fn publications(&self, snapshot_id: &str) -> Result<Vec<Publication>, AppError> {
@@ -895,4 +931,23 @@ fn conflict() -> AppError {
 
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
+}
+
+/// Busca en GitHub una review con el mismo autor, commit y cuerpo.
+async fn find_remote_review<G: GitHub>(
+    github: &G,
+    pr: &PrRef,
+    head: &str,
+    body: &str,
+) -> Option<RemoteReview> {
+    let identity = github.account().await.ok();
+    github.list_reviews(pr).await.ok().and_then(|reviews| {
+        reviews.into_iter().find(|r| {
+            r.commit_id == head
+                && r.body == body
+                && identity
+                    .as_ref()
+                    .is_none_or(|me| r.user.eq_ignore_ascii_case(me))
+        })
+    })
 }

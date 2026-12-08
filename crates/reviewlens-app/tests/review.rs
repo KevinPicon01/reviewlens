@@ -71,6 +71,12 @@ impl FakeGitHub {
     fn posts(&self) -> Vec<String> {
         self.posted.lock().unwrap().clone()
     }
+    fn set_post(&self, post: Result<RemoteReview, AppError>) {
+        *self.post.lock().unwrap() = Some(post);
+    }
+    fn set_reviews(&self, reviews: Vec<RemoteReview>) {
+        *self.remote.lock().unwrap() = reviews;
+    }
 }
 
 impl GitHub for FakeGitHub {
@@ -469,4 +475,101 @@ async fn same_review_is_not_published_twice() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert_eq!(gh.posts().len(), 1);
+}
+
+// Caso 19
+#[tokio::test]
+async fn pending_publications_become_unknown_on_startup() {
+    let (_d, app, id) = setup().await;
+    let gh = FakeGitHub::new(&[HEAD], Ok(remote(9, "kevin", HEAD, "")));
+    let hash = confirmed(&app, &gh, &id).await;
+    app.publish_review(&gh, &id, ReviewEvent::Comment, "Resumen", &hash)
+        .await
+        .unwrap();
+    let stuck = reviewlens_core::Publication {
+        id: "stuck".into(),
+        snapshot_id: id.clone(),
+        payload_hash: "h".into(),
+        event: ReviewEvent::Comment,
+        status: PublicationStatus::Pending,
+        remote_id: None,
+        html_url: None,
+        message: None,
+        warnings: Vec::new(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+    };
+    app.store().save_publication(&stuck).await.unwrap();
+
+    assert_eq!(app.recover_publications().await.unwrap(), 1);
+    let all = app.publications(&id).await.unwrap();
+    let recovered = all.iter().find(|p| p.id == "stuck").unwrap();
+    assert_eq!(recovered.status, PublicationStatus::Unknown);
+    assert!(recovered.message.is_some());
+    assert_eq!(
+        all.iter()
+            .filter(|p| p.status == PublicationStatus::Published)
+            .count(),
+        1
+    );
+    assert_eq!(app.recover_publications().await.unwrap(), 0);
+}
+
+// Caso 20
+#[tokio::test]
+async fn unknown_publication_is_reconciled_before_posting_again() {
+    let (_d, app, id) = setup().await;
+    let gh = FakeGitHub::new(&[HEAD], Err(AppError::new(ErrorCode::Timeout, "lento")));
+    let hash = confirmed(&app, &gh, &id).await;
+    let first = app
+        .publish_review(&gh, &id, ReviewEvent::Comment, "Resumen", &hash)
+        .await
+        .unwrap();
+    assert_eq!(first.status, PublicationStatus::Unknown);
+
+    // Ahora GitHub si muestra la review: se reconcilia sin enviar de nuevo.
+    gh.set_reviews(vec![remote(
+        77,
+        "kevin",
+        HEAD,
+        &first_body(&app, &id).await,
+    )]);
+    gh.set_post(Err(AppError::new(
+        ErrorCode::Internal,
+        "no deberia enviarse",
+    )));
+    let second = app
+        .publish_review(&gh, &id, ReviewEvent::Comment, "Resumen", &hash)
+        .await
+        .unwrap();
+    assert_eq!(second.status, PublicationStatus::Published);
+    assert_eq!(second.remote_id, Some(77));
+    assert_eq!(gh.posts().len(), 1);
+    assert_eq!(app.publications(&id).await.unwrap().len(), 1);
+}
+
+// Caso 20, sin review remota
+#[tokio::test]
+async fn unknown_publication_without_remote_publishes_normally() {
+    let (_d, app, id) = setup().await;
+    let gh = FakeGitHub::new(&[HEAD], Err(AppError::new(ErrorCode::Timeout, "lento")));
+    let hash = confirmed(&app, &gh, &id).await;
+    app.publish_review(&gh, &id, ReviewEvent::Comment, "Resumen", &hash)
+        .await
+        .unwrap();
+    gh.set_post(Ok(remote(78, "kevin", HEAD, "")));
+    let second = app
+        .publish_review(&gh, &id, ReviewEvent::Comment, "Resumen", &hash)
+        .await
+        .unwrap();
+    assert_eq!(second.status, PublicationStatus::Published);
+    assert_eq!(second.remote_id, Some(78));
+    assert_eq!(gh.posts().len(), 2);
+}
+
+async fn first_body(app: &App, id: &str) -> String {
+    let gh = FakeGitHub::new(&[HEAD], Ok(remote(1, "kevin", HEAD, "")));
+    app.preview_review(&gh, id, ReviewEvent::Comment, "Resumen")
+        .await
+        .unwrap()
+        .body
 }

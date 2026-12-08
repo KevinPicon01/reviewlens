@@ -360,7 +360,9 @@ async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
         let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
     }
     let store = Store::open(&data_dir.join("reviewlens.sqlite")).await?;
-    Ok(App::new(store).with_work_dir(data_dir.join("work")))
+    let app = App::new(store).with_work_dir(data_dir.join("work"));
+    app.recover_publications().await?;
+    Ok(app)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

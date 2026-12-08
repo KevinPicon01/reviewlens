@@ -185,11 +185,16 @@ export function ReviewDialog({
   const [result, setResult] = useState<Publication | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     dialog.current?.showModal();
-  }, []);
+    reviewApi
+      .publications(snapshotId)
+      .then((all) => setUnconfirmed(all.filter((p) => p.status === "unknown").length))
+      .catch(() => setUnconfirmed(0));
+  }, [snapshotId]);
 
   // Cualquier cambio invalida la vista previa: la confirmacion es de un contenido exacto.
   useEffect(() => setPreview(null), [event, body]);
@@ -237,6 +242,12 @@ export function ReviewDialog({
           Cerrar
         </button>
       </div>
+      {unconfirmed > 0 && !result && (
+        <p role="status" className="mt-3 rounded border border-amber-800 bg-amber-950/40 p-2 text-xs text-amber-200">
+          Un intento anterior no se pudo confirmar. Revisa el PR en GitHub; si publicas el mismo contenido, ReviewLens
+          verificara primero si ya llego para no duplicarlo.
+        </p>
+      )}
 
       {result ? (
         <Receipt publication={result} />

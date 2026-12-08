@@ -55,7 +55,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Publicacion via `gh api` con stdin; verificacion del head antes y despues; sin doble publicacion.
 - [x] Timeout: reconciliacion contra las reviews remotas (mismo usuario, commit y cuerpo) o estado Desconocido.
 - [ ] Refrescar el PR en un snapshot nuevo, delta entre SHA y limpieza de refs.
-- [ ] Al iniciar, marcar como Desconocidas las publicaciones que quedaron Pendientes.
+- [x] Al iniciar, las publicaciones Pendientes pasan a Desconocidas; reintentar el mismo contenido verifica primero en GitHub.
 
 ## E5
 

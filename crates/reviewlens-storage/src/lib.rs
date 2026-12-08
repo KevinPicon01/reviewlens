@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use reviewlens_core::{
     Analysis, AppError, BlockReview, BlockState, ChatMessage, ChatSession, Draft, ErrorCode,
-    Publication, Snapshot, SnapshotSummary,
+    Publication, PublicationStatus, Snapshot, SnapshotSummary,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -503,6 +503,21 @@ impl Store {
         .iter()
         .map(|r| from_json(&r.get::<String, _>("payload")))
         .collect()
+    }
+
+    /// Publicaciones de todos los snapshots con un estado dado.
+    pub async fn publications_with_status(
+        &self,
+        status: &PublicationStatus,
+    ) -> Result<Vec<Publication>, AppError> {
+        sqlx::query("SELECT payload FROM publications WHERE status = ? ORDER BY created_at, rowid")
+            .bind(enum_str(status)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?
+            .iter()
+            .map(|r| from_json(&r.get::<String, _>("payload")))
+            .collect()
     }
 
     pub fn pool(&self) -> &SqlitePool {
