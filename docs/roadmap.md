@@ -11,6 +11,8 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Adaptador de Claude Code: modo no interactivo, streaming JSON, cancelacion, timeout,
   entorno minimo, verificacion del evento init y deteccion de sesion vencida.
 - [x] Gate real del sandbox (G1-G3) con Claude Code 2.1.211: lecturas acotadas a `./**`, stream crudo sin el secreto, 3 denegaciones (ruta absoluta, `..`, Grep).
+- [x] Smoke real de publicacion en el repo propio (PR #1): review COMMENT con comentario anclado, sin doble publicacion (`examples/publish_smoke.rs`).
+- [x] Autorrevision: ReviewLens analizo su propio PR #1 (563/563 lineas).
 - [x] Analisis real de un PR publico (`cargo run -p reviewlens-app --example analyze_pr -- <url> --model haiku`).
   Requiere sesion valida de `claude`.
 - [ ] Consultas de bandeja (`gh search prs`).
