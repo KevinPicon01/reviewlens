@@ -104,6 +104,26 @@ fn chat_argv_is_read_only_and_streaming() {
     assert_eq!(spec.cwd, dir.path());
 }
 
+// Gate real E0 (2.1.211): `--allowedTools Read` sin ruta preaprueba lecturas en cualquier
+// parte del disco. Toda regla de permiso debe quedar acotada al directorio de trabajo.
+#[test]
+fn allowed_tools_are_scoped_to_the_workdir() {
+    let dir = workdir("success");
+    let spec = fake().command_spec(&request(dir.path()), &[]);
+    let pos = spec
+        .args
+        .iter()
+        .position(|a| a == "--allowedTools")
+        .expect("--allowedTools");
+    let rules: Vec<&str> = spec.args[pos + 1].split(',').collect();
+    assert_eq!(rules, vec!["Read(./**)", "Grep(./**)", "Glob(./**)"]);
+    assert!(
+        !spec.args.iter().any(|a| a == "--add-dir"),
+        "{:?}",
+        spec.args
+    );
+}
+
 #[test]
 fn prompt_goes_through_stdin_not_argv() {
     let dir = workdir("success");

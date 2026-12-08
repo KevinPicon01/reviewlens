@@ -2,6 +2,8 @@
 //!
 //! Controles nativos que usa (verificados en el spike E0 con la version 2.1.211):
 //! - `--tools Read,Grep,Glob`: el modelo solo dispone de herramientas de lectura.
+//! - `--allowedTools` acotado a `./**`: solo se preaprueba leer dentro del directorio de
+//!   trabajo. Una regla sin ruta (`Read`) aprobaria leer cualquier archivo del disco.
 //! - `--permission-mode dontAsk`: toda accion no preaprobada se deniega sin preguntar.
 //! - `--safe-mode` y `--setting-sources ""`: sin CLAUDE.md, hooks, MCP ni plugins del
 //!   usuario, para que la configuracion personal no amplie lo que el agente puede hacer.
@@ -25,6 +27,10 @@ use crate::stream;
 
 /// Herramientas de solo lectura que se entregan al modelo.
 pub const ALLOWED_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
+
+/// Reglas de permiso acotadas al directorio de trabajo. Sin ruta, `Read` preaprueba
+/// lecturas en cualquier parte del disco (verificado con la CLI real en 2.1.211).
+const SCOPED_ALLOW: &str = "Read(./**),Grep(./**),Glob(./**)";
 
 /// Limite de una linea de stream-json. Una linea mayor indica una salida anomala.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -122,7 +128,7 @@ impl ClaudeCode {
             "--tools",
             "Read,Grep,Glob",
             "--allowedTools",
-            "Read,Grep,Glob",
+            SCOPED_ALLOW,
             "--permission-mode",
             "dontAsk",
             "--no-session-persistence",
