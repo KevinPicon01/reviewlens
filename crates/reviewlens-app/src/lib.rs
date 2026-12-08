@@ -16,12 +16,13 @@ use reviewlens_core::{
     PublicationStatus, Reference, RemoteReview, ReviewDelta, ReviewEvent, ReviewPreview, Role,
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
+use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
 
 mod github;
 mod runner;
-pub use github::GitHub;
+pub use github::{GitHub, InboxSource};
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
 const AGENT_SETTING: &str = "agent";
@@ -731,6 +732,122 @@ impl App {
         Ok(publication)
     }
 
+    /// Consulta la bandeja en todas las cuentas de gh y guarda el resultado para usarlo
+    /// sin red. Un fallo parcial no descarta lo demas: queda como aviso.
+    pub async fn sync_inbox<S: InboxSource>(
+        &self,
+        source: &S,
+        now: &str,
+    ) -> Result<Inbox, AppError> {
+        let accounts = source.accounts().await?;
+        let mut found: Vec<CachedEntry> = Vec::new();
+        let mut warnings = Vec::new();
+        for account in &accounts {
+            for scope in InboxScope::ALL {
+                let items = match source.search(account, scope).await {
+                    Ok(items) => items,
+                    Err(e) => {
+                        warnings.push(format!(
+                            "No se pudo consultar {} con la cuenta {}: {}",
+                            scope.label(),
+                            account.login,
+                            e.message
+                        ));
+                        continue;
+                    }
+                };
+                if items.len() >= INBOX_SEARCH_LIMIT {
+                    warnings.push(format!(
+                        "La consulta {} de {} devolvio {INBOX_SEARCH_LIMIT} PRs: puede haber mas.",
+                        scope.label(),
+                        account.login
+                    ));
+                }
+                for item in items {
+                    let existing = found.iter_mut().find(|e| {
+                        e.item.number == item.number
+                            && e.item.owner.eq_ignore_ascii_case(&item.owner)
+                            && e.item.repo.eq_ignore_ascii_case(&item.repo)
+                    });
+                    match existing {
+                        Some(entry) => {
+                            if !entry.reasons.contains(&scope) {
+                                entry.reasons.push(scope);
+                            }
+                        }
+                        None => found.push(CachedEntry {
+                            item,
+                            reasons: vec![scope],
+                            account: account.login.clone(),
+                        }),
+                    }
+                }
+            }
+        }
+        for entry in &mut found {
+            entry
+                .reasons
+                .sort_by_key(|r| InboxScope::ALL.iter().position(|a| a == r));
+        }
+        found.sort_by(|a, b| b.item.updated_at.cmp(&a.item.updated_at));
+        let cache = CachedInbox {
+            entries: found,
+            synced_at: Some(now.to_string()),
+            warnings,
+        };
+        let json = serde_json::to_string(&cache)
+            .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?;
+        self.store.set_setting(INBOX_SETTING, &json).await?;
+        self.inbox().await
+    }
+
+    /// Ultima bandeja sincronizada, con el estado local recalculado. No usa la red.
+    pub async fn inbox(&self) -> Result<Inbox, AppError> {
+        let cache: CachedInbox = match self.store.get_setting(INBOX_SETTING).await? {
+            Some(json) => serde_json::from_str(&json).unwrap_or_default(),
+            None => CachedInbox::default(),
+        };
+        let recent = self.store.list_recent(u32::MAX).await?;
+        let mut entries = Vec::with_capacity(cache.entries.len());
+        for cached in cache.entries {
+            let item = cached.item;
+            let snapshot = recent.iter().find(|s| {
+                s.number == item.number
+                    && s.owner.eq_ignore_ascii_case(&item.owner)
+                    && s.repo.eq_ignore_ascii_case(&item.repo)
+            });
+            let local_state = match snapshot {
+                None => LocalReviewState::New,
+                Some(_) => {
+                    let pr = PrRef {
+                        owner: item.owner.clone(),
+                        repo: item.repo.clone(),
+                        number: item.number,
+                    };
+                    match self.store.latest_checkpoint(&pr).await? {
+                        None => LocalReviewState::InProgress,
+                        Some(cp) if is_after(&item.updated_at, &cp.reviewed_at) => {
+                            LocalReviewState::UpdatedSinceReview
+                        }
+                        Some(_) => LocalReviewState::Reviewed,
+                    }
+                }
+            };
+            entries.push(InboxEntry {
+                snapshot_id: snapshot.map(|s| s.id.clone()),
+                item,
+                reasons: cached.reasons,
+                account: cached.account,
+                local_state,
+            });
+        }
+        Ok(Inbox {
+            entries,
+            synced_at: cache.synced_at,
+            warnings: cache.warnings,
+        })
+    }
+
     /// Cuenta de gh elegida para un repositorio (None: la activa de gh).
     pub async fn repo_account(&self, owner: &str, repo: &str) -> Result<Option<String>, AppError> {
         Ok(self
@@ -1138,6 +1255,36 @@ impl App {
         self.linked_repo(snapshot).await?.ok_or_else(|| {
             invalid("Vincula el repositorio local del PR para ver contexto y archivos completos.")
         })
+    }
+}
+
+const INBOX_SETTING: &str = "inbox_cache";
+const INBOX_SEARCH_LIMIT: usize = 100;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CachedInbox {
+    entries: Vec<CachedEntry>,
+    synced_at: Option<String>,
+    warnings: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedEntry {
+    item: reviewlens_core::InboxItem,
+    reasons: Vec<InboxScope>,
+    account: String,
+}
+
+/// `a` es posterior a `b` (RFC 3339). Si alguna fecha es ilegible, compara el texto.
+fn is_after(a: &str, b: &str) -> bool {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    match (
+        OffsetDateTime::parse(a, &Rfc3339),
+        OffsetDateTime::parse(b, &Rfc3339),
+    ) {
+        (Ok(a), Ok(b)) => a > b,
+        _ => a > b,
     }
 }
 

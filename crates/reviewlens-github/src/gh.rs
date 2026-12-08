@@ -4,6 +4,7 @@ use std::time::Duration;
 use reviewlens_core::{
     AppError, ErrorCode, GhAccount, PrRef, PullRequestMeta, RemoteReview, Snapshot,
 };
+use reviewlens_core::{InboxItem, InboxScope};
 use serde::Deserialize;
 
 use reviewlens_process::exec::{self, CommandOutput, Limits};
@@ -118,6 +119,44 @@ impl Gh {
             .run(&["api", "user", "--jq", ".login"], Limits::default())
             .await?;
         Ok(out.stdout_text())
+    }
+
+    /// PRs abiertos de un alcance de la bandeja (maximo 100, los mas recientes).
+    pub async fn search_prs(&self, scope: InboxScope) -> Result<Vec<InboxItem>, AppError> {
+        let qualifier = match scope {
+            InboxScope::ReviewRequested => "--review-requested=@me",
+            InboxScope::Authored => "--author=@me",
+            InboxScope::ReviewedBy => "--reviewed-by=@me",
+        };
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let out = self
+            .run(
+                &[
+                    "search",
+                    "prs",
+                    qualifier,
+                    "--state=open",
+                    "--limit=100",
+                    "--sort=updated",
+                    "--json",
+                    "author,isDraft,number,repository,state,title,updatedAt,url",
+                ],
+                limits,
+            )
+            .await?;
+        let found: Vec<GhSearchItem> = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de busqueda ilegible: {e}"),
+            )
+        })?;
+        Ok(found
+            .into_iter()
+            .filter_map(GhSearchItem::into_item)
+            .collect())
     }
 
     pub async fn pr_meta(&self, pr: &PrRef) -> Result<PullRequestMeta, AppError> {
@@ -281,6 +320,52 @@ impl Gh {
             return Err(not_authenticated());
         }
         Ok(token)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhSearchItem {
+    author: GhSearchAuthor,
+    #[serde(default)]
+    is_draft: bool,
+    number: u32,
+    repository: GhSearchRepo,
+    state: String,
+    title: String,
+    updated_at: String,
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct GhSearchAuthor {
+    login: String,
+    #[serde(default)]
+    is_bot: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhSearchRepo {
+    name_with_owner: String,
+}
+
+impl GhSearchItem {
+    fn into_item(self) -> Option<InboxItem> {
+        let (owner, repo) = self.repository.name_with_owner.split_once('/')?;
+        let author_is_bot = self.author.is_bot || self.author.login.ends_with("[bot]");
+        Some(InboxItem {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            number: self.number,
+            title: self.title,
+            author: self.author.login,
+            author_is_bot,
+            is_draft: self.is_draft,
+            state: self.state,
+            updated_at: self.updated_at,
+            url: self.url,
+        })
     }
 }
 

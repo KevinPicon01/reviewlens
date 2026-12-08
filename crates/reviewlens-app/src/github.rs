@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use reviewlens_core::{AppError, PrRef, RemoteReview};
+use reviewlens_core::{AppError, GhAccount, InboxItem, InboxScope, PrRef, RemoteReview};
 use reviewlens_github::Gh;
 
 pub trait GitHub {
@@ -34,5 +34,36 @@ impl GitHub for Gh {
 
     async fn list_reviews(&self, pr: &PrRef) -> Result<Vec<RemoteReview>, AppError> {
         Gh::list_reviews(self, pr).await
+    }
+}
+
+/// Origen de la bandeja: cuentas de gh y busqueda por alcance.
+pub trait InboxSource {
+    fn accounts(&self) -> impl Future<Output = Result<Vec<GhAccount>, AppError>> + Send;
+    fn search(
+        &self,
+        account: &GhAccount,
+        scope: InboxScope,
+    ) -> impl Future<Output = Result<Vec<InboxItem>, AppError>> + Send;
+}
+
+impl InboxSource for Gh {
+    async fn accounts(&self) -> Result<Vec<GhAccount>, AppError> {
+        Gh::accounts(self).await
+    }
+
+    async fn search(
+        &self,
+        account: &GhAccount,
+        scope: InboxScope,
+    ) -> Result<Vec<InboxItem>, AppError> {
+        if account.active {
+            self.search_prs(scope).await
+        } else {
+            self.clone()
+                .with_account(&account.login)?
+                .search_prs(scope)
+                .await
+        }
     }
 }

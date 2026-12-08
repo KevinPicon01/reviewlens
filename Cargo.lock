@@ -3069,6 +3069,7 @@ dependencies = [
  "reviewlens-github",
  "reviewlens-review",
  "reviewlens-storage",
+ "serde",
  "serde_json",
  "tempfile",
  "time",
