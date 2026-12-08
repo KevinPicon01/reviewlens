@@ -2,6 +2,7 @@
 //! inventario de fragmentos sin IA, agrupacion por lotes con el agente, validacion estricta,
 //! consolidacion con cobertura total, reglas de riesgo que solo elevan.
 
+pub mod chat;
 mod prompt;
 mod rules;
 

@@ -4,12 +4,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
 import type { AppError } from "../bindings/AppError";
 import type { Evidence } from "../bindings/Evidence";
+import type { Reference } from "../bindings/Reference";
+import type { Selection } from "../bindings/Selection";
+import type { Side } from "../bindings/Side";
 import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 import { analysisApi, api, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { ChatPanel } from "./ChatPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
 type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
@@ -54,12 +58,31 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       .catch(() => setAnalysis(null));
   }, [snapshot.id]);
 
-  const openEvidence = (evidence: Evidence) => {
-    const index = files.findIndex((f) => f.newPath === evidence.path || f.oldPath === evidence.path);
+  const [selection, setSelection] = useState<Selection | null>(null);
+
+  const selectLine = (path: string, side: Side, line: number, extend: boolean) => {
+    setSelection((current) => {
+      if (extend && current && current.path === path && current.side === side) {
+        return {
+          ...current,
+          startLine: Math.min(current.startLine, line),
+          endLine: Math.max(current.endLine, line),
+        };
+      }
+      return { path, side, startLine: line, endLine: line };
+    });
+  };
+
+  const goTo = (path: string, side: Side, startLine: number, endLine: number) => {
+    const index = files.findIndex((f) => (side === "LEFT" ? f.oldPath : f.newPath) === path);
     if (index < 0) return;
     setSelected(index);
     setTab("files");
+    setSelection({ path, side, startLine, endLine });
   };
+
+  const openEvidence = (e: Evidence) => goTo(e.path, e.side, e.startLine, e.endLine);
+  const openReference = (r: Reference) => goTo(r.path, r.side, r.startLine, r.endLine);
 
   const refreshStatus = useCallback(() => {
     api
@@ -224,6 +247,8 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   mode={mode}
                   contextAvailable={Boolean(status?.objectsAvailable)}
                   onEvidence={openEvidence}
+                  selection={selection}
+                  onSelectLine={selectLine}
                 />
               ) : (
                 <AnalysisSummary analysis={analysis} snapshot={snapshot} />
@@ -242,11 +267,22 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               statusLabel={STATUS_LABEL[file.status]}
               mode={mode}
               contextAvailable={Boolean(status?.objectsAvailable)}
+              selection={selection}
+              onSelectLine={selectLine}
             />
           ) : (
             <p className="p-6 text-sm text-zinc-500">Este PR no tiene cambios de archivos.</p>
           )}
         </main>
+
+        <ChatPanel
+          snapshotId={snapshot.id}
+          blockId={tab === "blocks" && block ? block.id : null}
+          scopeLabel={tab === "blocks" && block ? block.title : "PR completo"}
+          selection={selection}
+          onClearSelection={() => setSelection(null)}
+          onReference={openReference}
+        />
       </div>
     </div>
   );

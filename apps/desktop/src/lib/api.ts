@@ -3,6 +3,10 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AppError } from "../bindings/AppError";
+import type { ChatEvent } from "../bindings/ChatEvent";
+import type { ChatMessage } from "../bindings/ChatMessage";
+import type { ChatSession } from "../bindings/ChatSession";
+import type { Selection } from "../bindings/Selection";
 import type { CodeContext } from "../bindings/CodeContext";
 import type { HealthReport } from "../bindings/HealthReport";
 import type { Side } from "../bindings/Side";
@@ -42,4 +46,21 @@ export async function analyzeSnapshot(id: string, onProgress: (p: AnalysisProgre
 export const analysisApi = {
   get: (id: string) => invoke<Analysis | null>("get_analysis", { id }),
   cancel: (id: string) => invoke<void>("cancel_analysis", { id }),
+};
+
+export async function sendMessage(
+  sessionId: string,
+  question: string,
+  selection: Selection | null,
+  onEvent: (e: ChatEvent) => void,
+): Promise<ChatMessage> {
+  const channel = new Channel<ChatEvent>();
+  channel.onmessage = onEvent;
+  return invoke<ChatMessage>("send_message", { sessionId, question, selection, onEvent: channel });
+}
+
+export const chatApi = {
+  open: (snapshotId: string, blockId: string | null) => invoke<ChatSession>("open_session", { snapshotId, blockId }),
+  remove: (sessionId: string) => invoke<void>("delete_session", { sessionId }),
+  cancel: (sessionId: string) => invoke<void>("cancel_chat", { sessionId }),
 };

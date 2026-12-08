@@ -83,3 +83,59 @@ fn parse_json_text(text: &str) -> Option<Value> {
         .ok()
         .filter(Value::is_object)
 }
+
+/// Tope por respuesta de chat (seccion 06: 120 s).
+pub const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Adaptador de Claude Code al chat: reenvia texto parcial y uso de herramientas.
+pub struct ClaudeChatRunner {
+    agent: ClaudeCode,
+    workdir: PathBuf,
+    cancel: CancellationToken,
+}
+
+impl ClaudeChatRunner {
+    pub fn new(agent: ClaudeCode, workdir: PathBuf, cancel: CancellationToken) -> Self {
+        Self {
+            agent,
+            workdir,
+            cancel,
+        }
+    }
+}
+
+impl reviewlens_analysis::chat::ChatRunner for ClaudeChatRunner {
+    async fn run(
+        &mut self,
+        prompt: String,
+        on_delta: &mut (dyn FnMut(String) + Send),
+        on_tool: &mut (dyn FnMut(String, Option<String>) + Send),
+    ) -> Result<String, AppError> {
+        let req = RunRequest {
+            prompt,
+            workdir: self.workdir.clone(),
+            timeout: CHAT_TIMEOUT,
+            json_schema: None,
+        };
+        let mut terminal: Option<AgentEvent> = None;
+        self.agent
+            .run(req, self.cancel.clone(), &mut |event| match event {
+                AgentEvent::TextDelta { text } => on_delta(text),
+                AgentEvent::ToolStatus { tool, detail, .. } => on_tool(tool, detail),
+                other if other.is_terminal() => terminal = Some(other),
+                _ => {}
+            })
+            .await;
+        match terminal {
+            Some(AgentEvent::Completed { text, .. }) => Ok(text),
+            Some(AgentEvent::Error { error }) => Err(error),
+            Some(AgentEvent::Cancelled) => {
+                Err(AppError::new(ErrorCode::Cancelled, "Respuesta cancelada."))
+            }
+            _ => Err(AppError::new(
+                ErrorCode::Internal,
+                "El agente termino sin resultado.",
+            )),
+        }
+    }
+}

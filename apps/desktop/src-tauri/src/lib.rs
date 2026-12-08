@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use reviewlens_agents::claude_code::ClaudeCode;
-use reviewlens_app::{App, ClaudeRunner};
+use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner};
 use reviewlens_core::{
-    Analysis, AnalysisProgress, AppError, CodeContext, ErrorCode, HealthReport, Side, Snapshot,
-    SnapshotSummary, ToolStatus, WorkspaceStatus,
+    Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession, CodeContext,
+    ErrorCode, HealthReport, Selection, Side, Snapshot, SnapshotSummary, ToolStatus,
+    WorkspaceStatus,
 };
 use reviewlens_github::{Gh, parse_pr_url, tools};
 use reviewlens_storage::Store;
@@ -175,6 +176,73 @@ async fn get_analysis(app: State<'_, App>, id: String) -> Result<Option<Analysis
     app.analysis(&id).await
 }
 
+#[tauri::command]
+async fn open_session(
+    app: State<'_, App>,
+    snapshot_id: String,
+    block_id: Option<String>,
+) -> Result<ChatSession, AppError> {
+    app.open_session(&snapshot_id, block_id.as_deref()).await
+}
+
+#[tauri::command]
+async fn delete_session(app: State<'_, App>, session_id: String) -> Result<(), AppError> {
+    app.delete_session(&session_id).await
+}
+
+/// Envia una pregunta al agente; la respuesta llega por `on_event` y se guarda.
+#[tauri::command]
+async fn send_message(
+    app: State<'_, App>,
+    runs: State<'_, Runs>,
+    session_id: String,
+    question: String,
+    selection: Option<Selection>,
+    on_event: Channel<ChatEvent>,
+) -> Result<ChatMessage, AppError> {
+    let agent = ClaudeCode::locate()
+        .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
+    let key = format!("chat:{session_id}");
+    let cancel = CancellationToken::new();
+    {
+        let mut map = runs
+            .0
+            .lock()
+            .map_err(|_| internal("Estado del chat inconsistente."))?;
+        if map.contains_key(&key) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Ya hay una respuesta en curso en esta conversacion.",
+            ));
+        }
+        map.insert(key.clone(), cancel.clone());
+    }
+    let result = async {
+        let session = app.open_session_by_id(&session_id).await?;
+        let snapshot = app.snapshot(&session.snapshot_id).await?;
+        let view = app.ensure_agent_view(&snapshot).await?;
+        let mut runner = ClaudeChatRunner::new(agent, view.path, cancel.clone());
+        app.chat(&session_id, &question, selection, &mut runner, &mut |e| {
+            let _ = on_event.send(e);
+        })
+        .await
+    }
+    .await;
+    if let Ok(mut map) = runs.0.lock() {
+        map.remove(&key);
+    }
+    result
+}
+
+#[tauri::command]
+fn cancel_chat(runs: State<'_, Runs>, session_id: String) {
+    if let Ok(map) = runs.0.lock()
+        && let Some(token) = map.get(&format!("chat:{session_id}"))
+    {
+        token.cancel();
+    }
+}
+
 fn internal(message: &str) -> AppError {
     AppError::new(ErrorCode::Internal, message)
 }
@@ -220,7 +288,11 @@ pub fn run() {
             get_code_context,
             analyze_snapshot,
             cancel_analysis,
-            get_analysis
+            get_analysis,
+            open_session,
+            delete_session,
+            send_message,
+            cancel_chat
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar ReviewLens");

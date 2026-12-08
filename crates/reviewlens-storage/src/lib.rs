@@ -7,7 +7,9 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use reviewlens_core::{Analysis, AppError, ErrorCode, Snapshot, SnapshotSummary};
+use reviewlens_core::{
+    Analysis, AppError, ChatMessage, ChatSession, ErrorCode, Snapshot, SnapshotSummary,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
@@ -254,6 +256,99 @@ impl Store {
             })
         })
         .transpose()
+    }
+
+    /// Sesion de chat del snapshot (global si `block_id` es None); la crea si no existe.
+    pub async fn open_session(
+        &self,
+        snapshot_id: &str,
+        block_id: Option<&str>,
+    ) -> Result<ChatSession, AppError> {
+        let key = block_id.unwrap_or("");
+        sqlx::query(
+            "INSERT OR IGNORE INTO chat_sessions (id, snapshot_id, block_key) VALUES (?, ?, ?)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(snapshot_id)
+        .bind(key)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        let id: String =
+            sqlx::query("SELECT id FROM chat_sessions WHERE snapshot_id = ? AND block_key = ?")
+                .bind(snapshot_id)
+                .bind(key)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(db_error)?
+                .get("id");
+        self.get_session(&id).await?.ok_or_else(|| {
+            AppError::new(ErrorCode::Internal, "Sesion recien creada no encontrada.")
+        })
+    }
+
+    pub async fn get_session(&self, id: &str) -> Result<Option<ChatSession>, AppError> {
+        let Some(row) =
+            sqlx::query("SELECT snapshot_id, block_key FROM chat_sessions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(db_error)?
+        else {
+            return Ok(None);
+        };
+        let block_key: String = row.get("block_key");
+        let rows =
+            sqlx::query("SELECT payload FROM chat_messages WHERE session_id = ? ORDER BY position")
+                .bind(id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_error)?;
+        let messages = rows
+            .iter()
+            .map(|r| {
+                serde_json::from_str::<ChatMessage>(&r.get::<String, _>("payload")).map_err(|e| {
+                    AppError::new(
+                        ErrorCode::Internal,
+                        format!("Mensaje guardado ilegible: {e}"),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(ChatSession {
+            id: id.to_string(),
+            snapshot_id: row.get("snapshot_id"),
+            block_id: (!block_key.is_empty()).then_some(block_key),
+            messages,
+        }))
+    }
+
+    pub async fn add_message(
+        &self,
+        session_id: &str,
+        message: &ChatMessage,
+    ) -> Result<(), AppError> {
+        sqlx::query(
+            "INSERT INTO chat_messages (id, session_id, position, payload) \
+             VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM chat_messages WHERE session_id = ?), ?)",
+        )
+        .bind(&message.id)
+        .bind(session_id)
+        .bind(session_id)
+        .bind(to_json(message)?)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn delete_session(&self, id: &str) -> Result<(), AppError> {
+        sqlx::query("DELETE FROM chat_sessions WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
     }
 
     pub fn pool(&self) -> &SqlitePool {

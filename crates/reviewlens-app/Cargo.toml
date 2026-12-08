@@ -16,7 +16,9 @@ reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
 reviewlens-git = { version = "0.1.0", path = "../reviewlens-git" }
 reviewlens-storage = { version = "0.1.0", path = "../reviewlens-storage" }
 serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting"] }
 tokio-util = "0.7.20"
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

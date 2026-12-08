@@ -36,6 +36,15 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] UI: bloques, resumen (intencion declarada frente a inferida, categorias, riesgos, avisos),
   hallazgos y evidencia navegable, progreso y cancelacion.
 
-## E3 a E5
+## E3: chat contextual
 
-Chat contextual, comentarios y publicacion, hardening y piloto. Ver la especificacion.
+- [x] Conversaciones por PR o por bloque, persistidas; borrar historial.
+- [x] Contexto: descripcion, fragmentos del bloque, seleccion de lineas, historial acotado.
+- [x] Streaming, cancelacion y timeout de 120 s; respuesta parcial guardada si falla.
+- [x] Citas `[ref:...]` clicables solo si existen en el PR (y en el archivo, con repo).
+- [x] Seleccion de lineas en el diff (clic y Shift+clic).
+- [ ] Convertir respuesta en borrador (llega con E4).
+
+## E4 y E5
+
+Comentarios y publicacion, delta entre SHA, hardening y piloto. Ver la especificacion.

@@ -4,6 +4,8 @@ import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AppError } from "../bindings/AppError";
 import type { Block } from "../bindings/Block";
 import type { Evidence } from "../bindings/Evidence";
+import type { Selection } from "../bindings/Selection";
+import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import {
   CATEGORY_LABEL,
@@ -217,6 +219,8 @@ export function BlockView({
   mode,
   contextAvailable,
   onEvidence,
+  selection,
+  onSelectLine,
 }: {
   analysis: Analysis;
   block: Block;
@@ -224,6 +228,8 @@ export function BlockView({
   mode: DiffMode;
   contextAvailable: boolean;
   onEvidence: (evidence: Evidence) => void;
+  selection: Selection | null;
+  onSelectLine: (path: string, side: Side, line: number, extend: boolean) => void;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
   return (
@@ -291,6 +297,8 @@ export function BlockView({
               statusLabel={`Fragmento ${id}`}
               mode={mode}
               contextAvailable={contextAvailable}
+              selection={selection}
+              onSelectLine={onSelectLine}
             />
           </div>
         );

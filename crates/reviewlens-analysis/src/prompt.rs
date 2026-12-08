@@ -99,50 +99,55 @@ Distingue observation, inference e hypothesis.\n\
     let _ = writeln!(p, "Fragmentos de este lote ({}):\n", fragments.len());
 
     for f in fragments {
-        let file = &snapshot.files[f.file_index as usize];
-        let status = format!("{:?}", file.status).to_lowercase();
-        let rename = match (&file.old_path, &file.new_path) {
-            (Some(o), Some(n)) if o != n => format!(" (antes {o})"),
-            _ => String::new(),
-        };
-        let _ = writeln!(
-            p,
-            "<<<FRAGMENTO {} | {}{} | {}",
-            f.id, f.path, rename, status
-        );
-        match f.hunk_index {
-            None => {
-                let mut notes = Vec::new();
-                if file.binary {
-                    notes.push("binario, sin contenido inspeccionable".to_string());
-                }
-                if let Some(mode) = &file.mode_change {
-                    notes.push(format!("cambio de modo {mode}"));
-                }
-                if notes.is_empty() {
-                    notes.push("sin cambios de contenido".into());
-                }
-                let _ = writeln!(p, "[{}]", notes.join("; "));
-            }
-            Some(hi) => {
-                let hunk = &file.hunks[hi as usize];
-                let _ = writeln!(
-                    p,
-                    "@@ -{},{} +{},{} @@ {}",
-                    hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines, hunk.section
-                );
-                for line in &hunk.lines {
-                    let prefix = match line.kind {
-                        LineKind::Add => '+',
-                        LineKind::Delete => '-',
-                        LineKind::Context => ' ',
-                    };
-                    let content: String = line.content.chars().take(MAX_LINE_CHARS).collect();
-                    let _ = writeln!(p, "{prefix}{}", content.trim_end_matches(['\r', '\n']));
-                }
-            }
-        }
-        let _ = writeln!(p, "FRAGMENTO {}>>>\n", f.id);
+        write_fragment(&mut p, snapshot, f);
     }
     p
+}
+
+/// Escribe un fragmento delimitado, con su ID y el contenido del hunk.
+pub(crate) fn write_fragment(p: &mut String, snapshot: &Snapshot, f: &Fragment) {
+    let file = &snapshot.files[f.file_index as usize];
+    let status = format!("{:?}", file.status).to_lowercase();
+    let rename = match (&file.old_path, &file.new_path) {
+        (Some(o), Some(n)) if o != n => format!(" (antes {o})"),
+        _ => String::new(),
+    };
+    let _ = writeln!(
+        p,
+        "<<<FRAGMENTO {} | {}{} | {}",
+        f.id, f.path, rename, status
+    );
+    match f.hunk_index {
+        None => {
+            let mut notes = Vec::new();
+            if file.binary {
+                notes.push("binario, sin contenido inspeccionable".to_string());
+            }
+            if let Some(mode) = &file.mode_change {
+                notes.push(format!("cambio de modo {mode}"));
+            }
+            if notes.is_empty() {
+                notes.push("sin cambios de contenido".into());
+            }
+            let _ = writeln!(p, "[{}]", notes.join("; "));
+        }
+        Some(hi) => {
+            let hunk = &file.hunks[hi as usize];
+            let _ = writeln!(
+                p,
+                "@@ -{},{} +{},{} @@ {}",
+                hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines, hunk.section
+            );
+            for line in &hunk.lines {
+                let prefix = match line.kind {
+                    LineKind::Add => '+',
+                    LineKind::Delete => '-',
+                    LineKind::Context => ' ',
+                };
+                let content: String = line.content.chars().take(MAX_LINE_CHARS).collect();
+                let _ = writeln!(p, "{prefix}{}", content.trim_end_matches(['\r', '\n']));
+            }
+        }
+    }
+    let _ = writeln!(p, "FRAGMENTO {}>>>\n", f.id);
 }

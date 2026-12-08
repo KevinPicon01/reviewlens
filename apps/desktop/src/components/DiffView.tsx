@@ -3,6 +3,8 @@ import type { AppError } from "../bindings/AppError";
 import type { ContextLine } from "../bindings/ContextLine";
 import type { DiffLine } from "../bindings/DiffLine";
 import type { FileChange } from "../bindings/FileChange";
+import type { Selection } from "../bindings/Selection";
+import type { Side } from "../bindings/Side";
 import { api, toAppError } from "../lib/api";
 import { type Gap, gaps, oldLineFor, splitRows } from "../lib/diffLayout";
 
@@ -16,7 +18,12 @@ type Props = {
   mode: DiffMode;
   /** Hay repositorio vinculado con los commits del PR. */
   contextAvailable: boolean;
+  selection?: Selection | null;
+  /** Clic en un numero de linea; `extend` con Shift. */
+  onSelectLine?: (path: string, side: Side, line: number, extend: boolean) => void;
 };
+
+type LineHandler = (side: Side, line: number, extend: boolean) => void;
 
 const ROW_TONE: Record<DiffLine["kind"], string> = {
   ADD: "bg-emerald-950/60",
@@ -30,7 +37,30 @@ const STEP = 20;
 type Expansion = { lines: ContextLine[]; done: boolean };
 
 /** Diff de un archivo, unificado o lado a lado, con contexto expandible entre hunks. */
-export function DiffView({ file, fileIndex, snapshotId, statusLabel, mode, contextAvailable }: Props) {
+export function DiffView({
+  file,
+  fileIndex,
+  snapshotId,
+  statusLabel,
+  mode,
+  contextAvailable,
+  selection,
+  onSelectLine,
+}: Props) {
+  const pathFor = (side: Side) => (side === "LEFT" ? file.oldPath : file.newPath);
+  const onLine: LineHandler | undefined = onSelectLine
+    ? (side, line, extend) => {
+        const path = pathFor(side);
+        if (path) onSelectLine(path, side, line, extend);
+      }
+    : undefined;
+  const isSelected = (side: Side, line: number | null) =>
+    line !== null &&
+    !!selection &&
+    selection.side === side &&
+    selection.path === pathFor(side) &&
+    line >= selection.startLine &&
+    line <= selection.endLine;
   const renamed = file.oldPath && file.newPath && file.oldPath !== file.newPath;
   const [expanded, setExpanded] = useState<Record<number, Expansion>>({});
   const [loading, setLoading] = useState<number | null>(null);
@@ -161,14 +191,34 @@ export function DiffView({ file, fileIndex, snapshotId, statusLabel, mode, conte
               {mode === "split"
                 ? splitRows(hunk.lines).map((row) => (
                     <tr key={`${row.left?.id ?? ""}|${row.right?.id ?? ""}`}>
-                      <SideCells line={row.left} number={row.left?.oldLine ?? null} withId={row.left !== row.right} />
-                      <SideCells line={row.right} number={row.right?.newLine ?? null} withId />
+                      <SideCells
+                        line={row.left}
+                        number={row.left?.oldLine ?? null}
+                        withId={row.left !== row.right}
+                        side="LEFT"
+                        onLine={onLine}
+                        selected={isSelected("LEFT", row.left?.oldLine ?? null)}
+                      />
+                      <SideCells
+                        line={row.right}
+                        number={row.right?.newLine ?? null}
+                        withId
+                        side="RIGHT"
+                        onLine={onLine}
+                        selected={isSelected("RIGHT", row.right?.newLine ?? null)}
+                      />
                     </tr>
                   ))
                 : hunk.lines.map((line) => (
-                    <tr key={line.id} id={line.id} className={ROW_TONE[line.kind]}>
-                      <NumberCell value={line.oldLine} />
-                      <NumberCell value={line.newLine} />
+                    <tr
+                      key={line.id}
+                      id={line.id}
+                      className={`${ROW_TONE[line.kind]} ${
+                        isSelected("LEFT", line.oldLine) || isSelected("RIGHT", line.newLine) ? "ring-1 ring-inset ring-sky-500" : ""
+                      }`}
+                    >
+                      <NumberCell value={line.oldLine} side="LEFT" onLine={onLine} />
+                      <NumberCell value={line.newLine} side="RIGHT" onLine={onLine} />
                       <td className="whitespace-pre-wrap break-all px-2">
                         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
                         <LineContent line={line} />
@@ -212,7 +262,21 @@ function ContextRow({
   );
 }
 
-function SideCells({ line, number, withId }: { line: DiffLine | null; number: number | null; withId: boolean }) {
+function SideCells({
+  line,
+  number,
+  withId,
+  side,
+  onLine,
+  selected,
+}: {
+  line: DiffLine | null;
+  number: number | null;
+  withId: boolean;
+  side: Side;
+  onLine?: LineHandler;
+  selected: boolean;
+}) {
   if (!line) {
     return (
       <>
@@ -223,8 +287,11 @@ function SideCells({ line, number, withId }: { line: DiffLine | null; number: nu
   }
   return (
     <>
-      <NumberCell value={number} tone={ROW_TONE[line.kind]} />
-      <td id={withId ? line.id : undefined} className={`whitespace-pre-wrap break-all px-2 ${ROW_TONE[line.kind]}`}>
+      <NumberCell value={number} tone={ROW_TONE[line.kind]} side={side} onLine={onLine} />
+      <td
+        id={withId ? line.id : undefined}
+        className={`whitespace-pre-wrap break-all px-2 ${ROW_TONE[line.kind]} ${selected ? "ring-1 ring-inset ring-sky-500" : ""}`}
+      >
         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
         <LineContent line={line} />
       </td>
@@ -245,8 +312,32 @@ function LineContent({ line }: { line: DiffLine }) {
   );
 }
 
-function NumberCell({ value, tone = "" }: { value: number | null; tone?: string }) {
-  return <td className={`select-none px-2 text-right align-top text-zinc-500 ${tone}`}>{value ?? ""}</td>;
+function NumberCell({
+  value,
+  tone = "",
+  side,
+  onLine,
+}: {
+  value: number | null;
+  tone?: string;
+  side?: Side;
+  onLine?: LineHandler;
+}) {
+  if (value === null || !side || !onLine) {
+    return <td className={`select-none px-2 text-right align-top text-zinc-500 ${tone}`}>{value ?? ""}</td>;
+  }
+  return (
+    <td className={`select-none p-0 text-right align-top ${tone}`}>
+      <button
+        type="button"
+        onClick={(e) => onLine(side, value, e.shiftKey)}
+        title="Seleccionar linea (Shift para extender)"
+        className="w-full px-2 text-right text-zinc-500 hover:text-sky-300"
+      >
+        {value}
+      </button>
+    </td>
+  );
 }
 
 function Notice({ children }: { children: React.ReactNode }) {
