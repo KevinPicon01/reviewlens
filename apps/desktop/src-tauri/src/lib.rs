@@ -402,6 +402,10 @@ pub fn run() {
                 tauri::async_runtime::block_on(open_app(data_dir)).map_err(|e| e.message)?;
             app.manage(state);
             app.manage(Runs::default());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<App>().startup_maintenance().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

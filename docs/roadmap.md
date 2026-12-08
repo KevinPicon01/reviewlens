@@ -59,7 +59,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Delta desde el checkpoint: entre heads (aviso de force-push), interdiff por archivo tras rebase, o diff completo con el motivo.
 - [x] Archivos con el mismo cambio ya revisado y archivos que salieron del PR.
 - [x] Refs propias por SHA (`refs/reviewlens/pr/<n>/sha/`), liberadas al avanzar el checkpoint.
-- [ ] Limpieza por PR cerrado (30 dias) y reconciliacion de refs huerfanas al iniciar (E5).
+- [x] Limpieza al iniciar: refs de PRs cerrados hace mas de 30 dias (configurable) y refs huerfanas.
 - [x] Al iniciar, las publicaciones Pendientes pasan a Desconocidas; reintentar el mismo contenido verifica primero en GitHub.
 
 ## E5

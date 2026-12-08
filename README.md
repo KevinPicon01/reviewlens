@@ -1,87 +1,226 @@
 # ReviewLens
 
-Entorno local de revision de codigo: transforma un pull request de GitHub en unidades de
-cambio navegables, permite investigar cada cambio con el agente que el usuario ya tiene
-instalado (BYOA) y publica en GitHub solo decisiones confirmadas por una persona.
+Aplicación de escritorio local para revisar pull requests de GitHub. Convierte el diff en
+bloques de cambio con intención y riesgo, permite investigar cada bloque conversando con el
+agente de IA que ya usas (BYOA: *bring your own agent*) y publica en GitHub solo lo que tú
+confirmas.
 
-> Estado: E0 en curso. Hoy la app verifica las herramientas locales, importa un PR por URL
-> y muestra su diff por archivo. Ver [docs/roadmap.md](docs/roadmap.md).
+- **Análisis por bloques**: cada línea del diff queda en un bloque (cobertura del 100 %);
+  lo que el agente no clasifica queda visible en "Sin clasificar".
+- **Chat contextual** sobre el PR, un bloque o una selección de líneas, con citas
+  `[ref:...]` verificadas contra el diff.
+- **Comentarios y publicación**: borradores en línea o rango, vista previa exacta,
+  confirmación explícita, verificación del head antes de publicar y sin doble publicación.
+- **Actualizaciones**: "Actualizar PR" crea un snapshot nuevo y la pestaña Delta muestra
+  solo lo que cambió desde tu última revisión (con aviso de force-push y rebase).
+- **Local primero**: los datos viven en tu equipo; sin telemetría.
 
-## Requisitos
+Estado y pendientes: [docs/roadmap.md](docs/roadmap.md). Guía de uso:
+[docs/guia.md](docs/guia.md).
 
-- macOS (Linux deberia funcionar; Windows queda para despues).
-- [Rust](https://rustup.rs) stable y [pnpm](https://pnpm.io).
-- Git y [GitHub CLI](https://cli.github.com) autenticado (`gh auth login`).
-- Opcional por ahora: [Claude Code](https://claude.com/claude-code) como agente.
+---
+
+## Instalación paso a paso (macOS)
+
+ReviewLens se compila en tu equipo. No necesitas cuenta de Apple Developer y la app
+compilada localmente abre sin avisos de Gatekeeper.
+
+### 1. Herramientas de desarrollo de Apple
+
+```bash
+xcode-select --install
+```
+
+Instala el compilador y Git. Si ya los tienes, el comando lo indica.
+
+### 2. Rust
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Acepta la instalación por defecto y abre una terminal nueva (o ejecuta
+`source ~/.cargo/env`). El repositorio fija el canal estable en `rust-toolchain.toml`.
+
+### 3. Node.js y pnpm
+
+Con [Homebrew](https://brew.sh):
+
+```bash
+brew install node pnpm
+```
+
+### 4. GitHub CLI
+
+```bash
+brew install gh
+```
+
+```bash
+gh auth login
+```
+
+Elige GitHub.com, HTTPS y el inicio de sesión por navegador. ReviewLens usa la sesión de
+`gh`: la app nunca pide, guarda ni ve tokens.
+
+### 5. Un agente de IA
+
+Hoy el agente soportado es **Claude Code**:
+
+```bash
+npm install -g @anthropic-ai/claude-code
+```
+
+Inicia sesión una vez: ejecuta `claude` en una terminal y sigue las instrucciones (o usa
+`/login` dentro de Claude Code). Codex CLI y GitHub Copilot CLI aparecen en el Setup, pero
+sus adaptadores todavía están en desarrollo.
+
+### 6. Compilar ReviewLens
+
+```bash
+git clone https://github.com/KevinPicon01/reviewlens.git
+```
+
+```bash
+cd reviewlens && pnpm install && pnpm build
+```
+
+La primera compilación tarda varios minutos. El resultado queda en
+`target/release/bundle/macos/ReviewLens.app`. Cópialo a Aplicaciones:
+
+```bash
+cp -R target/release/bundle/macos/ReviewLens.app /Applications/
+```
+
+Si en vez de compilarla recibes la `.app` ya hecha (por ejemplo, en un zip), macOS la
+bloquea por no estar notarizada. Habilítala una vez con
+`xattr -dr com.apple.quarantine /Applications/ReviewLens.app` o desde Ajustes del Sistema,
+Privacidad y seguridad, "Abrir de todos modos".
+
+---
+
+## Setup (primer uso)
+
+Al abrir ReviewLens aparece la pantalla de Setup. Revísala de arriba abajo:
+
+1. **Git y GitHub CLI**: deben aparecer como encontrados, junto a tu cuenta de `gh`. Si
+   `gh` no tiene sesión, ejecuta `gh auth login` y vuelve a verificar.
+2. **Agente**: elige el agente que usarás. Cada opción indica si está instalado y si tiene
+   sesión.
+   - Si falta la sesión, pulsa **Iniciar sesion en la Terminal**: se abre la Terminal con
+     el comando oficial del agente (por ejemplo, `claude`). Completa el login ahí.
+   - Vuelve a la app y pulsa **Ya inicie sesion** para verificar de nuevo.
+   - La elección queda guardada y puedes cambiarla después desde el Setup.
+3. **Abrir un PR**: pega la URL de un pull request
+   (`https://github.com/owner/repo/pull/123`) o abre uno reciente.
+
+### Vincular el repositorio local (recomendado)
+
+Sin repositorio local, el agente solo ve el diff. Con él, ReviewLens muestra más contexto,
+expande el código alrededor de cada cambio y calcula deltas entre commits:
+
+1. Con el PR abierto, el aviso superior ofrece **Elegir carpeta**: elige la carpeta donde
+   ya tienes clonado ese repositorio. ReviewLens verifica que un remote apunte al mismo
+   `owner/repo`.
+2. Pulsa **Descargar commits**. Se descargan a refs propias (`refs/reviewlens/pr/<n>/...`):
+   tus ramas, tu working tree y tu stash no se tocan. Las refs de PRs cerrados se limpian
+   solas a los 30 días.
+
+### Cuenta de GitHub con la que se publica
+
+ReviewLens publica con la cuenta activa de `gh`, y la vista previa de la revisión muestra
+esa identidad antes de confirmar. Si usas varias cuentas (por ejemplo, personal y de
+trabajo), revisa cuál está activa con `gh auth status`.
+
+---
+
+## Solución de problemas
+
+| Síntoma | Causa probable y solución |
+| --- | --- |
+| No se encuentra `gh` o `git` | Instálalo (pasos 1 y 4). La app busca en las rutas de Homebrew y del sistema. |
+| El agente aparece sin sesión | Ejecuta el login del agente (por ejemplo, `claude`) y pulsa "Ya inicie sesion". |
+| Codex "responde con error" | Su instalación está incompleta. Reinstala con `npm install -g @openai/codex`. |
+| "El agente solo ve el diff" | Vincula el repositorio local y descarga los commits del PR. |
+| No puedo publicar: "El PR cambio" | Llegaron commits nuevos. Pulsa "Actualizar PR", revisa el Delta y vuelve a finalizar. |
+| "No se pudo confirmar la publicacion" | GitHub no respondió a tiempo. Revisa el PR en GitHub; si publicas el mismo contenido, la app verifica primero si ya llegó. |
+| La compilación falla por falta de espacio | Libera espacio y ejecuta `cargo clean`. |
+
+Los datos locales viven en `~/Library/Application Support/dev.reviewlens.desktop/` (base
+SQLite y copias temporales para el agente). Borrar esa carpeta reinicia la app.
+
+---
+
+## Privacidad y seguridad
+
+- **GitHub**: la autenticación es de `gh`. ReviewLens no maneja tokens.
+- **Agente en solo lectura**: Claude Code se ejecuta con `Read`, `Grep` y `Glob` limitados a
+  una copia temporal del PR (sin secretos habituales, symlinks ni submódulos), sin hooks,
+  MCP ni plugins del usuario y con un entorno mínimo sin credenciales de Git ni GitHub. Si
+  la CLI reporta herramientas no permitidas, la ejecución se detiene. El gate
+  `cargo run -p reviewlens-agents --example verify_sandbox` lo comprueba contra la CLI real.
+- **El agente nunca publica**: publicar requiere tu confirmación sobre una vista previa
+  exacta, ligada al hash del contenido.
+- **Tu código**: si el agente usa un modelo remoto, lo que compartes con él sale de tu
+  equipo. ReviewLens no provee ni elige el agente; cada persona es responsable de que su
+  uso esté permitido en su contexto.
+- **Sin telemetría**. Los logs guardan solo metadata operativa.
+
+---
 
 ## Desarrollo
 
 ```bash
 pnpm install
+```
+
+```bash
 pnpm dev
 ```
 
 `pnpm dev` levanta Vite y la ventana de Tauri con recarga en caliente.
 
-## Compilar la app
-
-No se necesita cuenta de Apple Developer. Cada persona compila la app en su equipo:
-
-```bash
-pnpm build
-```
-
-El resultado queda en `target/release/bundle/macos/ReviewLens.app`. Se puede copiar a
-`/Applications`. Una app compilada localmente no queda en cuarentena, asi que abre sin
-avisos de Gatekeeper.
-
-Si alguien recibe la `.app` ya compilada (por ejemplo, en un zip), macOS la bloquea por no
-estar notarizada. Se habilita una vez con:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/ReviewLens.app
-```
-
-o desde Ajustes del Sistema, Privacidad y seguridad, "Abrir de todos modos".
-
-## Pruebas y calidad
+### Pruebas y calidad
 
 ```bash
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-pnpm typecheck
 ```
-
-Para probar la importacion contra un PR real sin abrir la app:
 
 ```bash
-cargo run -p reviewlens-github --example import -- https://github.com/cli/cli/pull/9000
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-## Estructura
-
-```
-apps/desktop/            React + Vite (src/) y composicion Tauri (src-tauri/)
-apps/desktop/src/bindings/  Tipos TS generados desde Rust con ts-rs (no editar a mano)
-crates/reviewlens-core/  Modelo de dominio, sin Tauri ni I/O
-crates/reviewlens-diff/  Parser determinista de diffs de Git
-crates/reviewlens-process/ Procesos externos acotados y resolucion de ejecutables
-crates/reviewlens-github/ Adaptador gh: URLs de PR, metadata y diff
-crates/reviewlens-agents/ Adaptador de Claude Code en modo de solo lectura
-docs/                    Roadmap y documentacion tecnica
+```bash
+pnpm typecheck && pnpm --filter desktop test
 ```
 
-Los DTO de Rust son el contrato con la UI. Al cambiarlos, `cargo test` regenera
-`apps/desktop/src/bindings` y CI falla si quedaron desactualizados.
+Pruebas reales sin abrir la app (usan tu sesión de `gh` y del agente):
 
-## Privacidad y seguridad
+```bash
+cargo run -p reviewlens-agents --example verify_sandbox -- --model haiku
+```
 
-- La autenticacion con GitHub la gestiona `gh`. La app no pide, guarda ni ve tokens.
-- Los procesos externos se ejecutan sin shell, con argumentos validados, timeout y salida
-  acotada. La UI no puede ejecutar comandos ni leer archivos arbitrarios.
-- ReviewLens no provee ni elige el agente. Si el agente es remoto, el codigo que se le
-  comparta puede salir del equipo; cada usuario es responsable de que su uso este permitido
-  en su contexto.
-- Sin telemetria. Para desarrollo y demos se usan repositorios publicos o fixtures
-  sinteticos: no versionar codigo, diffs ni conversaciones de repositorios privados.
+```bash
+cargo run -p reviewlens-app --example analyze_pr -- https://github.com/BurntSushi/ripgrep/pull/3627 --model haiku
+```
+
+### Estructura
+
+```
+apps/desktop/                React + Vite (src/) y composición Tauri (src-tauri/)
+apps/desktop/src/bindings/   Tipos TS generados desde Rust con ts-rs (no editar)
+crates/reviewlens-core/      Modelo de dominio, sin Tauri ni I/O
+crates/reviewlens-diff/      Parser determinista de diffs de Git
+crates/reviewlens-process/   Procesos externos acotados, sin shell
+crates/reviewlens-git/       Objetos Git, refs propias y copias para el agente
+crates/reviewlens-github/    Adaptador gh: PRs, diff y publicación de reviews
+crates/reviewlens-agents/    Catálogo de agentes y adaptador de Claude Code
+crates/reviewlens-analysis/  Lotes, validación y reglas del análisis por bloques
+crates/reviewlens-review/    Anclajes y payload de reviews
+crates/reviewlens-storage/   SQLite con migraciones
+crates/reviewlens-app/       Servicios de aplicación, independientes de Tauri
+docs/                        Roadmap y guía de uso
+```
+
+Los DTO de Rust son el contrato con la UI: al cambiarlos, `cargo test -p reviewlens-core`
+regenera `apps/desktop/src/bindings`.

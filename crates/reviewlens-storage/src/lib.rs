@@ -169,6 +169,19 @@ impl Store {
         Ok(())
     }
 
+    /// Repositorios vinculados: (owner, repo, ruta local), claves en minusculas.
+    pub async fn linked_repos(&self) -> Result<Vec<(String, String, String)>, AppError> {
+        let rows =
+            sqlx::query("SELECT owner, name, local_path FROM repositories ORDER BY owner, name")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_error)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("owner"), r.get("name"), r.get("local_path")))
+            .collect())
+    }
+
     pub async fn repo_path(&self, owner: &str, repo: &str) -> Result<Option<String>, AppError> {
         let row = sqlx::query("SELECT local_path FROM repositories WHERE owner = ? AND name = ?")
             .bind(owner.to_lowercase())

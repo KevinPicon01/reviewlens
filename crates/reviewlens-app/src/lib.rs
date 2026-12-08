@@ -731,6 +731,59 @@ impl App {
         Ok(publication)
     }
 
+    /// Mantenimiento al iniciar, sin bloquear la interfaz. Los errores no detienen la app.
+    pub async fn startup_maintenance(&self) {
+        let days = self
+            .store
+            .get_setting(RETENTION_SETTING)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(DEFAULT_RETENTION_DAYS);
+        let _ = self.cleanup_refs(&now_rfc3339(), days).await;
+    }
+
+    /// Libera refs propias que ya no sirven: PRs cerrados o integrados hace mas de
+    /// `retention_days` (segun su ultimo snapshot) y PRs sin snapshots (huerfanas).
+    /// Nunca toca ramas ni tags del usuario. Devuelve cuantos PRs se limpiaron.
+    pub async fn cleanup_refs(&self, now: &str, retention_days: u32) -> Result<usize, AppError> {
+        use time::OffsetDateTime;
+        use time::format_description::well_known::Rfc3339;
+        let now =
+            OffsetDateTime::parse(now, &Rfc3339).map_err(|_| invalid("Fecha actual invalida."))?;
+        let cutoff = now - time::Duration::days(i64::from(retention_days));
+        let latest = self.store.list_recent(u32::MAX).await?;
+        let mut cleaned = 0;
+        for (owner, repo, path) in self.store.linked_repos().await? {
+            let Ok(git) = GitRepo::open(Path::new(&path)).await else {
+                continue;
+            };
+            let Ok(numbers) = git.own_pr_numbers().await else {
+                continue;
+            };
+            for number in numbers {
+                let summary = latest.iter().find(|s| {
+                    s.number == number
+                        && s.owner.eq_ignore_ascii_case(&owner)
+                        && s.repo.eq_ignore_ascii_case(&repo)
+                });
+                let expired = match summary {
+                    None => true,
+                    Some(s) => {
+                        matches!(s.state.as_str(), "CLOSED" | "MERGED")
+                            && OffsetDateTime::parse(&s.imported_at, &Rfc3339)
+                                .is_ok_and(|at| at < cutoff)
+                    }
+                };
+                if expired && git.delete_pr_refs(number).await.is_ok() {
+                    cleaned += 1;
+                }
+            }
+        }
+        Ok(cleaned)
+    }
+
     /// Al iniciar: un intento que quedo Pendiente no se sabe si llego a GitHub.
     pub async fn recover_publications(&self) -> Result<usize, AppError> {
         let stuck = self
@@ -1019,6 +1072,10 @@ impl App {
         })
     }
 }
+
+/// Dias que se conservan las refs de un PR cerrado o integrado.
+const DEFAULT_RETENTION_DAYS: u32 = 30;
+const RETENTION_SETTING: &str = "refs_retention_days";
 
 const DOWNLOAD_HINT: &str =
     "Descarga los commits del PR en tu repositorio local para ver este contexto.";

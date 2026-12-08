@@ -1,0 +1,87 @@
+# Guía de uso
+
+Recorrido de una revisión completa en ReviewLens. Para instalar y hacer el setup, ver el
+[README](../README.md).
+
+## 1. Abrir el PR
+
+Pega la URL del PR en la pantalla inicial. ReviewLens descarga su metadata y su diff con
+`gh` y guarda un **snapshot**: una foto inmutable del PR en un head concreto. Si el PR
+cambia, "Actualizar PR" crea un snapshot nuevo sin perder el anterior.
+
+## 2. Analizar por bloques
+
+En la pestaña **Bloques**, pulsa **Analizar con el agente**. El agente agrupa el diff en
+bloques con:
+
+- título, intención y categoría (funcionalidad, tests, migración, permisos, docs...);
+- riesgo con sus razones (algunas reglas, como migraciones o secretos, solo pueden
+  elevarlo);
+- evidencias (archivo, lado y rango) y preguntas sugeridas para investigar;
+- hallazgos, siempre como hipótesis hasta que los verifiques.
+
+Toda línea del diff queda en algún bloque. Lo que el agente no pudo clasificar aparece en
+**Sin clasificar**, nunca se pierde. El resumen del PR muestra la distribución por
+categoría y riesgo.
+
+Atajos: **J/K** para pasar de bloque o archivo, **S** para alternar la vista unificada y la
+vista lado a lado.
+
+## 3. Investigar con el chat
+
+El panel derecho conversa con el agente sobre el PR completo o el bloque abierto.
+
+- **Seleccionar líneas**: clic en el número de una línea; **Shift+clic** extiende el rango.
+  La selección se envía con tu pregunta solo cuando tú la envías.
+- **Citas**: el agente cita código como `[ref:ruta#L10-L20]`. Las citas válidas son
+  clicables y te llevan a esas líneas; las que no existen en el PR se marcan como inválidas.
+- **Convertir en borrador**: cualquier respuesta se puede convertir en un borrador de
+  comentario editable.
+
+## 4. Comentarios
+
+En la pestaña **Comentarios** del panel derecho:
+
+- Crea un comentario **general** o **anclado** a la línea o rango seleccionado. ReviewLens
+  valida que el ancla exista en el diff (lado nuevo o anterior, mismo hunk).
+- Edita o borra borradores. Si dos ediciones chocan, la app avisa en vez de sobrescribir.
+- Marca cada bloque con **Marcar como revisado**. "Revisado" significa que tú lo
+  inspeccionaste, no que el cambio sea correcto.
+
+## 5. Finalizar y publicar
+
+**Finalizar revision** abre el diálogo final:
+
+1. Elige la decisión: Comentar, Aprobar o Solicitar cambios, y escribe el resumen.
+2. Pulsa **Ver vista previa**: verás la identidad de `gh`, el repositorio, el SHA, el cuerpo
+   exacto y cada comentario, con avisos (bloques sin revisar, aprobar tu propio PR...).
+3. Confirma para publicar. Cualquier cambio posterior invalida la vista previa.
+
+Antes de publicar, ReviewLens comprueba que el PR siga en el mismo head. Si GitHub no
+responde a tiempo, la app consulta las reviews del PR para saber si llegó, en vez de
+reintentar a ciegas. El recibo final enlaza a la review en GitHub.
+
+## 6. Cuando llegan commits nuevos
+
+1. Pulsa **Actualizar PR**. Si el PR cambió, se abre el snapshot nuevo en la pestaña
+   **Delta**.
+2. El Delta compara contra tu último punto de revisión:
+   - **Nuevos commits**: solo lo que cambió entre el head revisado y el actual. Si hubo un
+     force-push, lo avisa.
+   - **La base cambió** (rebase): compara los cambios del PR archivo por archivo y lista los
+     archivos que salieron del PR.
+   - **Diff completo**: cuando no hay punto de revisión, cambió la rama destino o faltan
+     commits locales; siempre con el motivo.
+   - Los archivos con el mismo cambio que ya revisaste aparecen aparte.
+3. Cuando termines, pulsa **Marcar PR como revisado hasta aqui** para fijar el nuevo punto
+   de partida.
+
+El Delta es de solo lectura: los comentarios se anclan al diff completo del PR (pestaña
+Archivos), que es el que GitHub valida.
+
+## Buenas prácticas
+
+- Vincula el repositorio local: el agente ve el código completo del head y no solo el diff.
+- Trata los hallazgos como hipótesis y verifícalos en el código antes de comentar.
+- Usa modelos rápidos (por ejemplo, haiku) para PRs pequeños y modelos más capaces para
+  cambios grandes o delicados.
