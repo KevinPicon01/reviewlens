@@ -1,0 +1,16 @@
+[package]
+name = "reviewlens-diff"
+description = "Parser determinista de diffs unificados de Git."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hex = "0.4.3"
+reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+sha2 = "0.11.3"
+thiserror = "2.0.21"

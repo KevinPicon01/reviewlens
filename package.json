@@ -1,0 +1,11 @@
+{
+  "name": "reviewlens",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter desktop tauri dev",
+    "build": "pnpm --filter desktop tauri build",
+    "typecheck": "pnpm --filter desktop typecheck",
+    "bindings": "cargo test -p reviewlens-core export_bindings"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

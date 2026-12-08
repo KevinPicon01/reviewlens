@@ -1,0 +1,24 @@
+# Rust
+/target/
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log
+
+# Tauri
+apps/desktop/src-tauri/gen/schemas/
+
+# Editores y SO
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+
+# Datos locales: nunca versionar credenciales ni datos de PRs reales
+.env
+.env.*
+*.sqlite
+*.sqlite-*
