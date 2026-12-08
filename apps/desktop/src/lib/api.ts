@@ -2,6 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
+import type { AgentKind } from "../bindings/AgentKind";
 import type { AppError } from "../bindings/AppError";
 import type { ChatEvent } from "../bindings/ChatEvent";
 import type { ChatMessage } from "../bindings/ChatMessage";
@@ -26,6 +27,8 @@ export function toAppError(value: unknown): AppError {
 
 export const api = {
   getHealth: () => invoke<HealthReport>("get_health"),
+  setAgent: (kind: AgentKind) => invoke<void>("set_agent", { kind }),
+  openAgentLogin: (kind: AgentKind) => invoke<void>("open_agent_login", { kind }),
   importPr: (url: string) => invoke<Snapshot>("import_pr", { url }),
   listRecent: () => invoke<SnapshotSummary[]>("list_recent"),
   openSnapshot: (id: string) => invoke<Snapshot>("open_snapshot", { id }),

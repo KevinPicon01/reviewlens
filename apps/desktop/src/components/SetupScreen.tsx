@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppError } from "../bindings/AppError";
+import type { AgentInfo } from "../bindings/AgentInfo";
+import type { AgentKind } from "../bindings/AgentKind";
 import type { HealthReport } from "../bindings/HealthReport";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
@@ -96,21 +98,29 @@ export function SetupScreen({ onOpen }: Props) {
               }
               warn={health.gh.found && !health.ghAccount}
             />
-            <ToolRow
-              tool={health.agent}
-              optional
-              warn={health.agent.found && health.agentLoggedIn === false}
-            />
+
           </ul>
         ) : (
           <p className="text-sm text-zinc-500">{checking ? "Verificando..." : "Sin datos."}</p>
         )}
         <p className="mt-4 text-xs leading-relaxed text-zinc-500">
-          ReviewLens no provee ni elige el agente. Si usas un agente remoto, el codigo que le
-          compartas puede salir de este equipo; eres responsable de que su uso este permitido en tu
-          contexto. La autenticacion de GitHub la gestiona gh: la app no guarda tokens.
+          La autenticacion de GitHub la gestiona gh: la app no guarda tokens.
         </p>
       </section>
+
+      {health && (
+        <AgentPicker
+          health={health}
+          onChange={(kind) =>
+            api
+              .setAgent(kind)
+              .then(() => setHealth({ ...health, selectedAgent: kind }))
+              .catch((e) => setError(toAppError(e)))
+          }
+          onRecheck={check}
+          checking={checking}
+        />
+      )}
 
       <form onSubmit={submit} className="space-y-2">
         <label htmlFor="pr-url" className="block text-sm font-medium text-zinc-300">
@@ -200,5 +210,113 @@ function ToolRow({
         {extra && <div>{extra}</div>}
       </div>
     </li>
+  );
+}
+
+function agentState(agent: AgentInfo): { label: string; tone: string } {
+  if (!agent.tool.found) return { label: "No instalado", tone: "text-zinc-400" };
+  if (!agent.tool.version) return { label: "No responde", tone: "text-red-400" };
+  if (!agent.supported) return { label: "Proximamente", tone: "text-zinc-400" };
+  if (agent.loggedIn === false) return { label: "Sin sesion", tone: "text-amber-400" };
+  if (agent.loggedIn === true) return { label: "Listo", tone: "text-emerald-400" };
+  return { label: "Sesion desconocida", tone: "text-amber-400" };
+}
+
+/** Selector del agente (BYOA). La sesion la maneja la CLI de cada proveedor. */
+function AgentPicker({
+  health,
+  onChange,
+  onRecheck,
+  checking,
+}: {
+  health: HealthReport;
+  onChange: (kind: AgentKind) => void;
+  onRecheck: () => void;
+  checking: boolean;
+}) {
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [opened, setOpened] = useState<AgentKind | null>(null);
+
+  const login = async (agent: AgentInfo) => {
+    setLoginError(null);
+    try {
+      await api.openAgentLogin(agent.kind);
+      setOpened(agent.kind);
+    } catch (e) {
+      setLoginError(toAppError(e).message);
+    }
+  };
+
+  return (
+    <section aria-labelledby="agent-title" className="rounded-lg border border-zinc-800 p-4">
+      <h2 id="agent-title" className="mb-3 text-sm font-medium text-zinc-300">
+        Tu agente
+      </h2>
+      <div role="radiogroup" aria-labelledby="agent-title" className="space-y-2">
+        {health.agents.map((agent) => {
+          const state = agentState(agent);
+          const selected = health.selectedAgent === agent.kind;
+          const needsLogin = agent.supported && agent.tool.found && agent.loggedIn !== true;
+          return (
+            <div
+              key={agent.kind}
+              className={`rounded-md border px-3 py-2 text-sm ${selected ? "border-sky-600 bg-sky-950/20" : "border-zinc-800"}`}
+            >
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="radio"
+                  name="agent"
+                  checked={selected}
+                  onChange={() => onChange(agent.kind)}
+                  className="accent-sky-500"
+                />
+                <span className="flex-1">{agent.name}</span>
+                <span className={`text-xs ${state.tone}`}>{state.label}</span>
+              </label>
+              {selected && (
+                <div className="mt-2 space-y-2 pl-7 text-xs text-zinc-500">
+                  {agent.tool.version && <div>{agent.tool.version}</div>}
+                  {agent.tool.detail && <div>{agent.tool.detail}</div>}
+                  {needsLogin && (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => login(agent)}
+                          className="rounded border border-zinc-600 px-2 py-1 text-zinc-200 hover:bg-zinc-800"
+                        >
+                          Iniciar sesion en la Terminal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onRecheck}
+                          disabled={checking}
+                          className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+                        >
+                          {checking ? "Verificando..." : "Ya inicie sesion"}
+                        </button>
+                      </div>
+                      {opened === agent.kind && <p>{agent.loginSteps}</p>}
+                      <p>
+                        O ejecuta <code className="font-mono text-zinc-300">{agent.loginCommand}</code> en tu terminal.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {loginError && (
+        <p role="alert" className="mt-2 text-xs text-red-400">
+          {loginError}
+        </p>
+      )}
+      <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+        ReviewLens no provee ni elige el agente, ni guarda sus credenciales. Si usas un agente remoto, el codigo que le
+        compartas puede salir de este equipo; eres responsable de que su uso este permitido en tu contexto.
+      </p>
+    </section>
   );
 }

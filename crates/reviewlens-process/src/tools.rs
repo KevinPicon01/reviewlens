@@ -53,7 +53,17 @@ fn is_executable(path: &Path) -> bool {
 
 /// Resuelve la herramienta y ejecuta `version_args` para informar su version.
 pub async fn probe(name: &str, version_args: &[&str], install_hint: &str) -> ToolStatus {
-    let Some(path) = resolve(name) else {
+    probe_path(name, resolve(name), version_args, install_hint).await
+}
+
+/// Igual que `probe`, con la ruta ya resuelta (o ausente).
+pub async fn probe_path(
+    name: &str,
+    path: Option<PathBuf>,
+    version_args: &[&str],
+    install_hint: &str,
+) -> ToolStatus {
+    let Some(path) = path else {
         return ToolStatus {
             name: name.to_string(),
             found: false,

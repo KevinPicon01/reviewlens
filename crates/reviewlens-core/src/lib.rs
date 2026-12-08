@@ -22,5 +22,5 @@ pub use chat::{ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Ro
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
-pub use health::{HealthReport, ToolStatus};
+pub use health::{AgentInfo, AgentKind, HealthReport, ToolStatus};
 pub use pr::{PrRef, PullRequestMeta, Snapshot, SnapshotSummary};

@@ -22,7 +22,50 @@ pub struct HealthReport {
     pub gh: ToolStatus,
     /// Cuenta activa de gh, si esta autenticado.
     pub gh_account: Option<String>,
-    pub agent: ToolStatus,
+    /// Agentes conocidos y su estado, en orden de catalogo.
+    pub agents: Vec<AgentInfo>,
+    pub selected_agent: AgentKind,
+}
+
+/// Agentes que ReviewLens sabe detectar. Cada uno necesita su adaptador verificado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum AgentKind {
+    ClaudeCode,
+    Codex,
+    Copilot,
+}
+
+impl AgentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::Copilot => "copilot",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::ClaudeCode, Self::Codex, Self::Copilot]
+            .into_iter()
+            .find(|k| k.as_str() == value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentInfo {
+    pub kind: AgentKind,
+    pub name: String,
+    pub tool: ToolStatus,
     /// Sesion del agente: `None` si no se pudo determinar.
-    pub agent_logged_in: Option<bool>,
+    pub logged_in: Option<bool>,
+    /// El adaptador existe y paso la verificacion de seguridad.
+    pub supported: bool,
+    /// Comando que se abre en la Terminal para iniciar sesion.
+    pub login_command: String,
+    /// Pasos para el usuario despues de abrir la Terminal.
+    pub login_steps: String,
 }

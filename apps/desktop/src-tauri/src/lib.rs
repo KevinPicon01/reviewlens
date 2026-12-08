@@ -2,17 +2,18 @@
 //! exponen comandos tipados al WebView. La UI nunca ejecuta procesos ni ve credenciales.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner};
 use reviewlens_core::{
-    Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession, CodeContext,
-    ErrorCode, HealthReport, Selection, Side, Snapshot, SnapshotSummary, ToolStatus,
+    AgentKind, Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession,
+    CodeContext, ErrorCode, HealthReport, Selection, Side, Snapshot, SnapshotSummary,
     WorkspaceStatus,
 };
-use reviewlens_github::{Gh, parse_pr_url, tools};
+use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
@@ -26,11 +27,11 @@ const GIT_HINT: &str = "Instala Git (xcode-select --install o brew install git).
 
 /// Verifica las herramientas externas que necesita la app.
 #[tauri::command]
-async fn get_health() -> HealthReport {
-    let (git, gh, (agent, agent_logged_in)) = tokio::join!(
+async fn get_health(app: State<'_, App>) -> Result<HealthReport, AppError> {
+    let (git, gh, agents) = tokio::join!(
         tools::probe("git", &["--version"], GIT_HINT),
         tools::probe("gh", &["--version"], Gh::install_hint()),
-        probe_agent(),
+        catalog::probe_all(),
     );
     let gh_account = match Gh::locate() {
         Ok(client) => client
@@ -40,36 +41,53 @@ async fn get_health() -> HealthReport {
             .filter(|login| !login.is_empty()),
         Err(_) => None,
     };
-    HealthReport {
+    Ok(HealthReport {
         git,
         gh,
         gh_account,
-        agent,
-        agent_logged_in,
-    }
+        agents,
+        selected_agent: app.selected_agent().await?,
+    })
 }
 
-/// Estado del agente, incluida su sesion (`claude auth status`), sin llamar al modelo.
-async fn probe_agent() -> (ToolStatus, Option<bool>) {
-    let Some(agent) = ClaudeCode::locate() else {
-        let status = ToolStatus {
-            name: "claude".into(),
-            found: false,
-            path: None,
-            version: None,
-            detail: Some(ClaudeCode::install_hint().into()),
-        };
-        return (status, None);
-    };
-    let probe = agent.probe().await;
-    let status = ToolStatus {
-        name: "claude".into(),
-        found: probe.found,
-        path: probe.path,
-        version: probe.version,
-        detail: probe.detail,
-    };
-    (status, probe.logged_in)
+#[tauri::command]
+async fn set_agent(app: State<'_, App>, kind: AgentKind) -> Result<(), AppError> {
+    app.set_selected_agent(kind).await
+}
+
+/// Abre la Terminal con el comando fijo de inicio de sesion del agente. La app no ve
+/// ni guarda credenciales: la sesion queda en la herramienta del proveedor.
+#[tauri::command]
+async fn open_agent_login(kind: AgentKind) -> Result<(), AppError> {
+    let spec = catalog::spec(kind).ok_or_else(|| internal("Agente desconocido."))?;
+    if !cfg!(target_os = "macos") {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            format!("Abre una terminal y ejecuta: {}", spec.login_command),
+        ));
+    }
+    // El comando es una constante del catalogo (minusculas y espacios), no datos externos.
+    let script = format!(
+        "tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell",
+        spec.login_command
+    );
+    let out = exec::run(
+        Path::new("/usr/bin/osascript"),
+        &["-e", &script],
+        exec::Limits::default(),
+    )
+    .await?;
+    if out.success {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            ErrorCode::ExternalCommandFailed,
+            format!(
+                "No se pudo abrir la Terminal. Ejecuta manualmente: {}",
+                spec.login_command
+            ),
+        ))
+    }
 }
 
 /// Importa un PR por URL, lo guarda como snapshot y lo devuelve.
@@ -130,6 +148,7 @@ async fn analyze_snapshot(
     id: String,
     on_progress: Channel<AnalysisProgress>,
 ) -> Result<Analysis, AppError> {
+    app.require_supported_agent().await?;
     let agent = ClaudeCode::locate()
         .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
     let cancel = CancellationToken::new();
@@ -200,6 +219,7 @@ async fn send_message(
     selection: Option<Selection>,
     on_event: Channel<ChatEvent>,
 ) -> Result<ChatMessage, AppError> {
+    app.require_supported_agent().await?;
     let agent = ClaudeCode::locate()
         .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
     let key = format!("chat:{session_id}");
@@ -279,6 +299,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_health,
+            set_agent,
+            open_agent_login,
             import_pr,
             list_recent,
             open_snapshot,

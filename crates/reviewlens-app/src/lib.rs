@@ -10,8 +10,8 @@ use reviewlens_analysis::{BatchLimits, BatchRunner};
 use tokio_util::sync::CancellationToken;
 
 use reviewlens_core::{
-    Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession, CodeContext,
-    ErrorCode, FileStatus, MessageStatus, Reference, Role, Selection, Side, Snapshot,
+    AgentKind, Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession,
+    CodeContext, ErrorCode, FileStatus, MessageStatus, Reference, Role, Selection, Side, Snapshot,
     WorkspaceStatus, context_target,
 };
 use reviewlens_git::{GitRepo, ViewLimits};
@@ -19,6 +19,8 @@ use reviewlens_storage::Store;
 
 mod runner;
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
+
+const AGENT_SETTING: &str = "agent";
 
 /// Maximo de caracteres de una pregunta.
 pub const MAX_QUESTION_CHARS: usize = 20_000;
@@ -386,6 +388,32 @@ impl App {
             }
         }
         refs
+    }
+
+    pub async fn selected_agent(&self) -> Result<AgentKind, AppError> {
+        Ok(self
+            .store
+            .get_setting(AGENT_SETTING)
+            .await?
+            .and_then(|v| AgentKind::parse(&v))
+            .unwrap_or(AgentKind::ClaudeCode))
+    }
+
+    pub async fn set_selected_agent(&self, kind: AgentKind) -> Result<(), AppError> {
+        self.store.set_setting(AGENT_SETTING, kind.as_str()).await
+    }
+
+    /// Agente elegido, si su adaptador esta disponible para analizar y conversar.
+    pub async fn require_supported_agent(&self) -> Result<AgentKind, AppError> {
+        let kind = self.selected_agent().await?;
+        match reviewlens_agents::catalog::spec(kind) {
+            Some(spec) if spec.supported => Ok(kind),
+            Some(spec) => Err(invalid(&format!(
+                "{} todavia no esta disponible en ReviewLens. Elige Claude Code en el inicio o revisa el diff manualmente.",
+                spec.name
+            ))),
+            None => Err(invalid("Agente desconocido.")),
+        }
     }
 
     pub async fn analysis(&self, snapshot_id: &str) -> Result<Option<Analysis>, AppError> {
