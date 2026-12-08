@@ -10,9 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+reviewlens-agents = { version = "0.1.0", path = "../reviewlens-agents" }
+reviewlens-analysis = { version = "0.1.0", path = "../reviewlens-analysis" }
 reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
 reviewlens-git = { version = "0.1.0", path = "../reviewlens-git" }
 reviewlens-storage = { version = "0.1.0", path = "../reviewlens-storage" }
+serde_json = "1.0.157"
+tokio-util = "0.7.20"
 
 [dev-dependencies]
 tempfile = "3.27.0"

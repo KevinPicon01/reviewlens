@@ -1,0 +1,171 @@
+//! Contrato del analisis semantico: fragmentos del diff agrupados en bloques revisables.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::context::Side;
+
+/// Unidad minima de cobertura: un hunk, o un archivo sin hunks (binario, renombre, modo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Fragment {
+    /// `f{archivo}h{hunk}` o `f{archivo}m`.
+    pub id: String,
+    pub file_index: u32,
+    /// None para fragmentos meta.
+    pub hunk_index: Option<u32>,
+    pub path: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+impl Fragment {
+    /// Lineas modificadas que cuenta para la cobertura (al menos 1 en fragmentos meta).
+    pub fn weight(&self) -> u32 {
+        (self.additions + self.deletions).max(1)
+    }
+}
+
+/// Nivel de riesgo. El orden permite elevar con `max`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Risk {
+    Unknown,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Category {
+    Feature,
+    Fix,
+    Refactor,
+    Tests,
+    Config,
+    Docs,
+    Dependencies,
+    Migration,
+    Security,
+    Style,
+    Other,
+}
+
+/// Naturaleza de una afirmacion: lo visto en el codigo, lo deducido o lo supuesto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum EvidenceKind {
+    Observation,
+    Inference,
+    Hypothesis,
+}
+
+/// Referencia navegable a lineas de un archivo del PR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Evidence {
+    pub path: String,
+    pub side: Side,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub kind: EvidenceKind,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Severity {
+    Info,
+    Minor,
+    Major,
+    Critical,
+}
+
+/// Confianza cualitativa del agente; no es una probabilidad calibrada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Finding {
+    pub severity: Severity,
+    pub hypothesis: String,
+    pub impact: String,
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
+    pub confidence: Confidence,
+    /// Siempre "unverified" hasta que el humano lo confirme.
+    #[serde(default = "unverified")]
+    pub verification: String,
+}
+
+fn unverified() -> String {
+    "unverified".into()
+}
+
+/// Grupo de fragmentos con una intencion comun, la unidad de revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Block {
+    pub id: String,
+    pub title: String,
+    pub intent: String,
+    pub category: Category,
+    pub risk: Risk,
+    pub risk_reasons: Vec<String>,
+    pub fragment_ids: Vec<String>,
+    pub evidence: Vec<Evidence>,
+    pub questions: Vec<String>,
+    pub findings: Vec<Finding>,
+    /// Bloque de respaldo con los fragmentos que el agente no clasifico.
+    pub unclassified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Coverage {
+    pub total_lines: u32,
+    pub covered_lines: u32,
+    pub unclassified_lines: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Analysis {
+    pub snapshot_id: String,
+    pub adapter: String,
+    pub prompt_version: String,
+    pub created_at: String,
+    pub fragments: Vec<Fragment>,
+    pub blocks: Vec<Block>,
+    pub coverage: Coverage,
+    pub warnings: Vec<String>,
+}
+
+/// Progreso de un analisis en curso, emitido por lote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AnalysisProgress {
+    pub batch: u32,
+    pub batches: u32,
+    pub attempt: u32,
+    pub message: String,
+}

@@ -1,12 +1,15 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Analysis } from "../bindings/Analysis";
 import type { AppError } from "../bindings/AppError";
+import type { Evidence } from "../bindings/Evidence";
 import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
-import { api, toAppError } from "../lib/api";
+import { analysisApi, api, toAppError } from "../lib/api";
+import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
 type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
@@ -36,7 +39,27 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<DiffMode>("unified");
   const [status, setStatus] = useState<WorkspaceStatus | null>(null);
+  const [tab, setTab] = useState<"blocks" | "files">("blocks");
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [selectedBlock, setSelectedBlock] = useState(-1);
   const file = files[selected];
+  const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
+
+  useEffect(() => {
+    setAnalysis(null);
+    setSelectedBlock(-1);
+    analysisApi
+      .get(snapshot.id)
+      .then(setAnalysis)
+      .catch(() => setAnalysis(null));
+  }, [snapshot.id]);
+
+  const openEvidence = (evidence: Evidence) => {
+    const index = files.findIndex((f) => f.newPath === evidence.path || f.oldPath === evidence.path);
+    if (index < 0) return;
+    setSelected(index);
+    setTab("files");
+  };
 
   const refreshStatus = useCallback(() => {
     api
@@ -58,13 +81,20 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable='true']")) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "j") setSelected((i) => Math.min(i + 1, files.length - 1));
-      if (event.key === "k") setSelected((i) => Math.max(i - 1, 0));
+      const blocks = tab === "blocks" && analysis ? analysis.blocks.length : 0;
+      if (event.key === "j") {
+        if (blocks) setSelectedBlock((i) => Math.min(i + 1, blocks - 1));
+        else setSelected((i) => Math.min(i + 1, files.length - 1));
+      }
+      if (event.key === "k") {
+        if (blocks) setSelectedBlock((i) => Math.max(i - 1, -1));
+        else setSelected((i) => Math.max(i - 1, 0));
+      }
       if (event.key === "s") setMode((m) => (m === "split" ? "unified" : "split"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [files.length]);
+  }, [files.length, tab, analysis]);
 
   return (
     <div className="flex h-full flex-col">
@@ -120,7 +150,36 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       />
 
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Archivos del PR" className="w-80 shrink-0 overflow-y-auto border-r border-zinc-800">
+        <nav aria-label="Navegacion del PR" className="flex w-80 shrink-0 flex-col border-r border-zinc-800">
+          <div role="tablist" className="flex border-b border-zinc-800 text-xs">
+            {(["blocks", "files"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={`flex-1 px-3 py-2 ${tab === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
+              >
+                {t === "blocks" ? `Bloques${analysis ? ` (${analysis.blocks.length})` : ""}` : `Archivos (${files.length})`}
+              </button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {tab === "blocks" ? (
+              <>
+                <AnalyzeButton
+                  snapshotId={snapshot.id}
+                  hasAnalysis={Boolean(analysis)}
+                  onDone={(a) => {
+                    setAnalysis(a);
+                    setSelectedBlock(-1);
+                  }}
+                />
+                {analysis && <BlockList analysis={analysis} selected={selectedBlock} onSelect={setSelectedBlock} />}
+              </>
+            ) : (
+              <>
           <p className="px-3 pt-3 pb-1 text-xs text-zinc-500">
             {files.length} archivos &middot; J/K navegar &middot; S vista
           </p>
@@ -148,10 +207,33 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               </li>
             ))}
           </ul>
+              </>
+            )}
+          </div>
         </nav>
 
         <main className="min-w-0 flex-1 overflow-auto">
-          {file ? (
+          {tab === "blocks" ? (
+            analysis ? (
+              block ? (
+                <BlockView
+                  key={`${snapshot.id}-${block.id}`}
+                  analysis={analysis}
+                  block={block}
+                  snapshot={snapshot}
+                  mode={mode}
+                  contextAvailable={Boolean(status?.objectsAvailable)}
+                  onEvidence={openEvidence}
+                />
+              ) : (
+                <AnalysisSummary analysis={analysis} snapshot={snapshot} />
+              )
+            ) : (
+              <p className="p-6 text-sm text-zinc-500">
+                Sin analisis todavia. Puedes revisar el diff completo en la pestana Archivos.
+              </p>
+            )
+          ) : file ? (
             <DiffView
               key={`${snapshot.id}-${selected}`}
               file={file}

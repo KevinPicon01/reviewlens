@@ -2999,14 +2999,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "reviewlens-app"
+name = "reviewlens-analysis"
 version = "0.1.0"
 dependencies = [
  "reviewlens-core",
+ "reviewlens-diff",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "reviewlens-app"
+version = "0.1.0"
+dependencies = [
+ "reviewlens-agents",
+ "reviewlens-analysis",
+ "reviewlens-core",
  "reviewlens-git",
  "reviewlens-storage",
+ "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -3035,6 +3052,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -3085,6 +3103,7 @@ name = "reviewlens-storage"
 version = "0.1.0"
 dependencies = [
  "reviewlens-core",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",

@@ -1,0 +1,85 @@
+//! Adaptador de Claude Code al contrato de lotes del analisis.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use reviewlens_agents::claude_code::{ClaudeCode, RunRequest};
+use reviewlens_analysis::BatchRunner;
+use reviewlens_core::{AgentEvent, AppError, ErrorCode};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+/// Tope por lote de analisis (seccion 06: 10 minutos).
+pub const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(600);
+
+pub struct ClaudeRunner {
+    agent: ClaudeCode,
+    workdir: PathBuf,
+    cancel: CancellationToken,
+}
+
+impl ClaudeRunner {
+    pub fn new(agent: ClaudeCode, workdir: PathBuf, cancel: CancellationToken) -> Self {
+        Self {
+            agent,
+            workdir,
+            cancel,
+        }
+    }
+}
+
+impl BatchRunner for ClaudeRunner {
+    fn adapter(&self) -> &str {
+        "claude-code"
+    }
+
+    async fn run(&mut self, prompt: String, schema: String) -> Result<Value, AppError> {
+        let req = RunRequest {
+            prompt,
+            workdir: self.workdir.clone(),
+            timeout: ANALYSIS_TIMEOUT,
+            json_schema: Some(schema),
+        };
+        let mut terminal: Option<AgentEvent> = None;
+        self.agent
+            .run(req, self.cancel.clone(), &mut |event| {
+                if event.is_terminal() {
+                    terminal = Some(event);
+                }
+            })
+            .await;
+        match terminal {
+            Some(AgentEvent::Completed {
+                structured: Some(value),
+                ..
+            }) => Ok(value),
+            Some(AgentEvent::Completed { text, .. }) => parse_json_text(&text).ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::ParseError,
+                    "El agente no devolvio el JSON pedido.",
+                )
+            }),
+            Some(AgentEvent::Error { error }) => Err(error),
+            Some(AgentEvent::Cancelled) => {
+                Err(AppError::new(ErrorCode::Cancelled, "Analisis cancelado."))
+            }
+            _ => Err(AppError::new(
+                ErrorCode::Internal,
+                "El agente termino sin resultado.",
+            )),
+        }
+    }
+}
+
+/// Acepta JSON puro o dentro de un bloque ``` como respaldo de `structured_output`.
+fn parse_json_text(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    let inner = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .and_then(|rest| rest.strip_suffix("```"))
+        .unwrap_or(trimmed);
+    serde_json::from_str::<Value>(inner.trim())
+        .ok()
+        .filter(Value::is_object)
+}

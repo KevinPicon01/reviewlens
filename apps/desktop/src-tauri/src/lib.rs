@@ -1,17 +1,25 @@
 //! Composicion e IPC de Tauri. La logica vive en los crates de `crates/`; aqui solo se
 //! exponen comandos tipados al WebView. La UI nunca ejecuta procesos ni ve credenciales.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use reviewlens_agents::claude_code::ClaudeCode;
-use reviewlens_app::App;
+use reviewlens_app::{App, ClaudeRunner};
 use reviewlens_core::{
-    AppError, CodeContext, ErrorCode, HealthReport, Side, Snapshot, SnapshotSummary, ToolStatus,
-    WorkspaceStatus,
+    Analysis, AnalysisProgress, AppError, CodeContext, ErrorCode, HealthReport, Side, Snapshot,
+    SnapshotSummary, ToolStatus, WorkspaceStatus,
 };
 use reviewlens_github::{Gh, parse_pr_url, tools};
 use reviewlens_storage::Store;
+use tauri::ipc::Channel;
 use tauri::{Manager, State};
+use tokio_util::sync::CancellationToken;
+
+/// Analisis en curso por snapshot, para poder cancelarlos.
+#[derive(Default)]
+struct Runs(Mutex<HashMap<String, CancellationToken>>);
 
 const GIT_HINT: &str = "Instala Git (xcode-select --install o brew install git).";
 
@@ -113,6 +121,64 @@ async fn get_code_context(
     app.code_context(&id, file_index, side, start, end).await
 }
 
+/// Analiza el snapshot con el agente local y guarda el resultado.
+#[tauri::command]
+async fn analyze_snapshot(
+    app: State<'_, App>,
+    runs: State<'_, Runs>,
+    id: String,
+    on_progress: Channel<AnalysisProgress>,
+) -> Result<Analysis, AppError> {
+    let agent = ClaudeCode::locate()
+        .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
+    let cancel = CancellationToken::new();
+    {
+        let mut map = runs
+            .0
+            .lock()
+            .map_err(|_| internal("Estado de analisis inconsistente."))?;
+        if map.contains_key(&id) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Ya hay un analisis en curso para este PR.",
+            ));
+        }
+        map.insert(id.clone(), cancel.clone());
+    }
+    let result = async {
+        let snapshot = app.snapshot(&id).await?;
+        let view = app.prepare_agent_view(&snapshot).await?;
+        let mut runner = ClaudeRunner::new(agent, view.path, cancel.clone());
+        app.analyze(&id, &mut runner, view.warnings, &cancel, &mut |p| {
+            let _ = on_progress.send(p);
+        })
+        .await
+    }
+    .await;
+    if let Ok(mut map) = runs.0.lock() {
+        map.remove(&id);
+    }
+    result
+}
+
+#[tauri::command]
+fn cancel_analysis(runs: State<'_, Runs>, id: String) {
+    if let Ok(map) = runs.0.lock()
+        && let Some(token) = map.get(&id)
+    {
+        token.cancel();
+    }
+}
+
+#[tauri::command]
+async fn get_analysis(app: State<'_, App>, id: String) -> Result<Option<Analysis>, AppError> {
+    app.analysis(&id).await
+}
+
+fn internal(message: &str) -> AppError {
+    AppError::new(ErrorCode::Internal, message)
+}
+
 /// Abre la base local en el directorio de datos de la app, con permisos restrictivos.
 async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
     std::fs::create_dir_all(&data_dir).map_err(|e| {
@@ -127,7 +193,7 @@ async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
         let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
     }
     let store = Store::open(&data_dir.join("reviewlens.sqlite")).await?;
-    Ok(App::new(store))
+    Ok(App::new(store).with_work_dir(data_dir.join("work")))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -140,6 +206,7 @@ pub fn run() {
             let state =
                 tauri::async_runtime::block_on(open_app(data_dir)).map_err(|e| e.message)?;
             app.manage(state);
+            app.manage(Runs::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -150,7 +217,10 @@ pub fn run() {
             workspace_status,
             link_repo,
             fetch_objects,
-            get_code_context
+            get_code_context,
+            analyze_snapshot,
+            cancel_analysis,
+            get_analysis
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar ReviewLens");

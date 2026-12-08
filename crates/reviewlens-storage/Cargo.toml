@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+serde = "1.0.229"
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 uuid = { version = "1.29.3", features = ["v4"] }

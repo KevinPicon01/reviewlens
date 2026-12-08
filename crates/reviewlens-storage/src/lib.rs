@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use reviewlens_core::{AppError, ErrorCode, Snapshot, SnapshotSummary};
+use reviewlens_core::{Analysis, AppError, ErrorCode, Snapshot, SnapshotSummary};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
@@ -184,6 +184,78 @@ impl Store {
         Ok(row.get::<i64, _>(0) == 1)
     }
 
+    /// Guarda el analisis en una transaccion, reemplazando el anterior del snapshot.
+    pub async fn save_analysis(&self, analysis: &Analysis) -> Result<(), AppError> {
+        let payload = to_json(analysis)?;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        sqlx::query("DELETE FROM analyses WHERE snapshot_id = ?")
+            .bind(&analysis.snapshot_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query(
+            "INSERT INTO analyses (snapshot_id, adapter, prompt_version, created_at, payload) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&analysis.snapshot_id)
+        .bind(&analysis.adapter)
+        .bind(&analysis.prompt_version)
+        .bind(&analysis.created_at)
+        .bind(payload)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        for f in &analysis.fragments {
+            sqlx::query("INSERT INTO fragments (snapshot_id, id, file_index, hunk_index, path) VALUES (?, ?, ?, ?, ?)")
+                .bind(&analysis.snapshot_id)
+                .bind(&f.id)
+                .bind(f.file_index)
+                .bind(f.hunk_index)
+                .bind(&f.path)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+        for (position, block) in analysis.blocks.iter().enumerate() {
+            sqlx::query("INSERT INTO blocks (snapshot_id, id, position, risk, payload) VALUES (?, ?, ?, ?, ?)")
+                .bind(&analysis.snapshot_id)
+                .bind(&block.id)
+                .bind(position as i64)
+                .bind(format!("{:?}", block.risk).to_lowercase())
+                .bind(to_json(block)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            for fragment_id in &block.fragment_ids {
+                sqlx::query("INSERT INTO block_fragments (snapshot_id, block_id, fragment_id) VALUES (?, ?, ?)")
+                    .bind(&analysis.snapshot_id)
+                    .bind(&block.id)
+                    .bind(fragment_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
+        tx.commit().await.map_err(db_error)
+    }
+
+    pub async fn get_analysis(&self, snapshot_id: &str) -> Result<Option<Analysis>, AppError> {
+        let row = sqlx::query("SELECT payload FROM analyses WHERE snapshot_id = ?")
+            .bind(snapshot_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
+        row.map(|r| {
+            let payload: String = r.get("payload");
+            serde_json::from_str(&payload).map_err(|e| {
+                AppError::new(
+                    ErrorCode::Internal,
+                    format!("Analisis guardado ilegible: {e}"),
+                )
+            })
+        })
+        .transpose()
+    }
+
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -210,4 +282,9 @@ fn db_error(e: impl std::fmt::Display) -> AppError {
         ErrorCode::Internal,
         format!("Error de base de datos local: {e}"),
     )
+}
+
+fn to_json<T: serde::Serialize>(value: &T) -> Result<String, AppError> {
+    serde_json::to_string(value)
+        .map_err(|e| AppError::new(ErrorCode::Internal, format!("No se pudo serializar: {e}")))
 }

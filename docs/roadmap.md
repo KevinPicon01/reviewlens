@@ -25,7 +25,17 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Vista acotada de archivos para el agente (sin secretos, symlinks ni submodulos).
 - [ ] Delta desde checkpoint e interdiff tras rebase.
 
-## E2 a E5
+## E2: analisis semantico y riesgo
 
-Analisis semantico, chat contextual, comentarios y publicacion, hardening y piloto.
-Ver la especificacion para el detalle.
+- [x] Inventario determinista de fragmentos (hunk o meta) y lotes acotados.
+- [x] Agrupacion por el agente con `--json-schema`; validacion estricta (IDs, evidencia, formato),
+  un reintento por lote y respaldo "Sin clasificar" con cobertura del 100%.
+- [x] Reglas de riesgo que solo elevan (migraciones destructivas, permisos, dinero, secretos,
+  dependencias).
+- [x] Persistencia transaccional con version de prompt y adaptador.
+- [x] UI: bloques, resumen (intencion declarada frente a inferida, categorias, riesgos, avisos),
+  hallazgos y evidencia navegable, progreso y cancelacion.
+
+## E3 a E5
+
+Chat contextual, comentarios y publicacion, hardening y piloto. Ver la especificacion.

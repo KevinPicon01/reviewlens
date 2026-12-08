@@ -5,6 +5,7 @@
 //! `apps/desktop/src/bindings` al correr `cargo test`.
 
 pub mod agent;
+pub mod analysis;
 pub mod context;
 pub mod diff;
 pub mod error;
@@ -12,6 +13,10 @@ pub mod health;
 pub mod pr;
 
 pub use agent::AgentEvent;
+pub use analysis::{
+    Analysis, AnalysisProgress, Block, Category, Confidence, Coverage, Evidence, EvidenceKind,
+    Finding, Fragment, Risk, Severity,
+};
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};

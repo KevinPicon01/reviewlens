@@ -1,5 +1,7 @@
 // Envoltorios tipados sobre el IPC de Tauri. Los tipos vienen de Rust (src/bindings).
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Analysis } from "../bindings/Analysis";
+import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AppError } from "../bindings/AppError";
 import type { CodeContext } from "../bindings/CodeContext";
 import type { HealthReport } from "../bindings/HealthReport";
@@ -29,4 +31,15 @@ export const api = {
   fetchObjects: (id: string) => invoke<Snapshot>("fetch_objects", { id }),
   getCodeContext: (id: string, fileIndex: number, side: Side, start: number, end: number) =>
     invoke<CodeContext>("get_code_context", { id, fileIndex, side, start, end }),
+};
+
+export async function analyzeSnapshot(id: string, onProgress: (p: AnalysisProgress) => void): Promise<Analysis> {
+  const channel = new Channel<AnalysisProgress>();
+  channel.onmessage = onProgress;
+  return invoke<Analysis>("analyze_snapshot", { id, onProgress: channel });
+}
+
+export const analysisApi = {
+  get: (id: string) => invoke<Analysis | null>("get_analysis", { id }),
+  cancel: (id: string) => invoke<void>("cancel_analysis", { id }),
 };

@@ -10,6 +10,7 @@ pub enum ErrorCode {
     NotAuthenticated,
     NotFound,
     Timeout,
+    Cancelled,
     OutputTooLarge,
     ExternalCommandFailed,
     ParseError,
