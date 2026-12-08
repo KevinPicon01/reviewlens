@@ -6,7 +6,12 @@ async fn main() {
     for info in reviewlens_agents::catalog::probe_all().await {
         println!(
             "{:<20} encontrado={} version={:?} sesion={:?} soportado={}\n  detalle: {:?}",
-            info.name, info.tool.found, info.tool.version, info.logged_in, info.supported, info.tool.detail
+            info.name,
+            info.tool.found,
+            info.tool.version,
+            info.logged_in,
+            info.supported,
+            info.tool.detail
         );
     }
 }

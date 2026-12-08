@@ -9,9 +9,9 @@ use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner};
 use reviewlens_core::{
-    AgentKind, Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession,
-    CodeContext, ErrorCode, HealthReport, Selection, Side, Snapshot, SnapshotSummary,
-    WorkspaceStatus,
+    AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
+    ChatMessage, ChatSession, CodeContext, Draft, DraftInput, ErrorCode, HealthReport, Publication,
+    ReviewEvent, ReviewPreview, Selection, Side, Snapshot, SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
@@ -263,6 +263,85 @@ fn cancel_chat(runs: State<'_, Runs>, session_id: String) {
     }
 }
 
+#[tauri::command]
+async fn list_drafts(app: State<'_, App>, snapshot_id: String) -> Result<Vec<Draft>, AppError> {
+    app.list_drafts(&snapshot_id).await
+}
+
+#[tauri::command]
+async fn create_draft(
+    app: State<'_, App>,
+    snapshot_id: String,
+    input: DraftInput,
+) -> Result<Draft, AppError> {
+    app.create_draft(&snapshot_id, input).await
+}
+
+#[tauri::command]
+async fn update_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    body: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.update_draft(&draft_id, &body, version).await
+}
+
+#[tauri::command]
+async fn delete_draft(app: State<'_, App>, draft_id: String) -> Result<(), AppError> {
+    app.delete_draft(&draft_id).await
+}
+
+#[tauri::command]
+async fn set_block_state(
+    app: State<'_, App>,
+    snapshot_id: String,
+    block_id: String,
+    state: BlockState,
+) -> Result<(), AppError> {
+    app.set_block_state(&snapshot_id, &block_id, state).await
+}
+
+#[tauri::command]
+async fn block_states(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Vec<BlockReview>, AppError> {
+    app.block_states(&snapshot_id).await
+}
+
+#[tauri::command]
+async fn preview_review(
+    app: State<'_, App>,
+    snapshot_id: String,
+    event: ReviewEvent,
+    body: String,
+) -> Result<ReviewPreview, AppError> {
+    app.preview_review(&Gh::locate()?, &snapshot_id, event, &body)
+        .await
+}
+
+/// Publica solo si `payload_hash` coincide con la vista previa confirmada por el usuario.
+#[tauri::command]
+async fn publish_review(
+    app: State<'_, App>,
+    snapshot_id: String,
+    event: ReviewEvent,
+    body: String,
+    payload_hash: String,
+) -> Result<Publication, AppError> {
+    app.publish_review(&Gh::locate()?, &snapshot_id, event, &body, &payload_hash)
+        .await
+}
+
+#[tauri::command]
+async fn publications(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Vec<Publication>, AppError> {
+    app.publications(&snapshot_id).await
+}
+
 fn internal(message: &str) -> AppError {
     AppError::new(ErrorCode::Internal, message)
 }
@@ -314,7 +393,16 @@ pub fn run() {
             open_session,
             delete_session,
             send_message,
-            cancel_chat
+            cancel_chat,
+            list_drafts,
+            create_draft,
+            update_draft,
+            delete_draft,
+            set_block_state,
+            block_states,
+            preview_review,
+            publish_review,
+            publications
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar ReviewLens");

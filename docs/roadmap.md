@@ -45,8 +45,18 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Streaming, cancelacion y timeout de 120 s; respuesta parcial guardada si falla.
 - [x] Citas `[ref:...]` clicables solo si existen en el PR (y en el archivo, con repo).
 - [x] Seleccion de lineas en el diff (clic y Shift+clic).
-- [ ] Convertir respuesta en borrador (llega con E4).
+- [x] Convertir respuesta en borrador.
 
-## E4 y E5
+## E4: comentarios y publicacion
 
-Comentarios y publicacion, delta entre SHA, hardening y piloto. Ver la especificacion.
+- [x] Borradores generales o anclados a linea/rango, validados contra el diff; edicion con version (sin sobrescrituras silenciosas).
+- [x] Marcar bloques como revisados; aviso de bloques sin marcar al finalizar.
+- [x] Vista previa exacta del payload (hash) y confirmacion explicita antes de publicar.
+- [x] Publicacion via `gh api` con stdin; verificacion del head antes y despues; sin doble publicacion.
+- [x] Timeout: reconciliacion contra las reviews remotas (mismo usuario, commit y cuerpo) o estado Desconocido.
+- [ ] Refrescar el PR en un snapshot nuevo, delta entre SHA y limpieza de refs.
+- [ ] Al iniciar, marcar como Desconocidas las publicaciones que quedaron Pendientes.
+
+## E5
+
+Hardening y piloto. Ver la especificacion.

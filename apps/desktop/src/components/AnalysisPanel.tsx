@@ -35,10 +35,12 @@ export function BlockList({
   analysis,
   selected,
   onSelect,
+  reviewed,
 }: {
   analysis: Analysis;
   selected: number;
   onSelect: (index: number) => void;
+  reviewed: Set<string>;
 }) {
   return (
     <ul>
@@ -50,6 +52,9 @@ export function BlockList({
           className={`w-full px-3 py-2 text-left text-xs font-medium hover:bg-zinc-900 ${selected === -1 ? "bg-zinc-900" : ""}`}
         >
           Resumen del PR
+          <span className="ml-2 font-normal text-zinc-500">
+            {analysis.blocks.filter((b) => reviewed.has(b.id)).length} de {analysis.blocks.length} revisados
+          </span>
         </button>
       </li>
       {analysis.blocks.map((block, i) => (
@@ -69,6 +74,7 @@ export function BlockList({
             <span className="text-zinc-500">
               {CATEGORY_LABEL[block.category]} &middot; {block.fragmentIds.length} fragmentos &middot;{" "}
               {blockLines(analysis, block)} lineas
+              {reviewed.has(block.id) && <span className="ml-2 text-emerald-400">Revisado</span>}
             </span>
           </button>
         </li>
@@ -221,6 +227,8 @@ export function BlockView({
   onEvidence,
   selection,
   onSelectLine,
+  reviewed,
+  onToggleReviewed,
 }: {
   analysis: Analysis;
   block: Block;
@@ -230,6 +238,8 @@ export function BlockView({
   onEvidence: (evidence: Evidence) => void;
   selection: Selection | null;
   onSelectLine: (path: string, side: Side, line: number, extend: boolean) => void;
+  reviewed: boolean;
+  onToggleReviewed: () => void;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
   return (
@@ -238,6 +248,17 @@ export function BlockView({
         <div className="flex items-start gap-3">
           <h2 className="min-w-0 flex-1 text-base font-semibold">{block.title}</h2>
           <RiskBadge block={block} />
+          <button
+            type="button"
+            onClick={onToggleReviewed}
+            aria-pressed={reviewed}
+            title="Revisado significa inspeccionado por ti, no que el cambio sea correcto."
+            className={`shrink-0 rounded border px-2 py-0.5 text-xs ${
+              reviewed ? "border-emerald-700 text-emerald-300" : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+            }`}
+          >
+            {reviewed ? "Revisado" : "Marcar como revisado"}
+          </button>
         </div>
         <p className="text-zinc-300">{block.intent}</p>
         <p className="text-xs text-zinc-500">{CATEGORY_LABEL[block.category]}</p>

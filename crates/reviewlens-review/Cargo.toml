@@ -1,0 +1,16 @@
+[package]
+name = "reviewlens-review"
+description = "Reglas puras de revision: anclajes contra el diff oficial y payload de GitHub."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
+serde_json = "1.0.157"
+reviewlens-diff = { version = "0.1.0", path = "../reviewlens-diff" }
+

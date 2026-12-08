@@ -11,6 +11,8 @@ pub enum ErrorCode {
     NotFound,
     Timeout,
     Cancelled,
+    /// El recurso cambio desde que se leyo (version vieja).
+    Conflict,
     OutputTooLarge,
     ExternalCommandFailed,
     ParseError,

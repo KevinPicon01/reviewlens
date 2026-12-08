@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
+import type { Draft } from "../bindings/Draft";
 import type { AppError } from "../bindings/AppError";
 import type { Evidence } from "../bindings/Evidence";
 import type { Reference } from "../bindings/Reference";
@@ -11,9 +12,10 @@ import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
-import { analysisApi, api, toAppError } from "../lib/api";
+import { analysisApi, api, reviewApi, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
 import { ChatPanel } from "./ChatPanel";
+import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
 type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
@@ -59,6 +61,31 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   }, [snapshot.id]);
 
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [aside, setAside] = useState<"chat" | "drafts">("chat");
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [reviewed, setReviewed] = useState<Set<string>>(new Set());
+  const [prefill, setPrefill] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+
+  const loadReview = useCallback(() => {
+    reviewApi
+      .drafts(snapshot.id)
+      .then(setDrafts)
+      .catch(() => setDrafts([]));
+    reviewApi
+      .blockStates(snapshot.id)
+      .then((states) => setReviewed(new Set(states.filter((s) => s.state === "reviewed").map((s) => s.blockId))))
+      .catch(() => setReviewed(new Set()));
+  }, [snapshot.id]);
+
+  useEffect(loadReview, [loadReview]);
+
+  const toggleReviewed = async (blockId: string) => {
+    const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
+    await reviewApi.setBlockState(snapshot.id, blockId, next).catch(() => undefined);
+    loadReview();
+  };
+  const pendingDrafts = drafts.filter((d) => d.status === "pending").length;
 
   const selectLine = (path: string, side: Side, line: number, extend: boolean) => {
     setSelection((current) => {
@@ -155,6 +182,13 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </button>
         <button
           type="button"
+          onClick={() => setReviewing(true)}
+          className="rounded-md bg-emerald-700 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-600"
+        >
+          Finalizar revision
+        </button>
+        <button
+          type="button"
           onClick={() => openUrl(meta.url)}
           className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
         >
@@ -197,9 +231,17 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   onDone={(a) => {
                     setAnalysis(a);
                     setSelectedBlock(-1);
+                    loadReview();
                   }}
                 />
-                {analysis && <BlockList analysis={analysis} selected={selectedBlock} onSelect={setSelectedBlock} />}
+                {analysis && (
+                  <BlockList
+                    analysis={analysis}
+                    selected={selectedBlock}
+                    onSelect={setSelectedBlock}
+                    reviewed={reviewed}
+                  />
+                )}
               </>
             ) : (
               <>
@@ -249,6 +291,8 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   onEvidence={openEvidence}
                   selection={selection}
                   onSelectLine={selectLine}
+                  reviewed={reviewed.has(block.id)}
+                  onToggleReviewed={() => toggleReviewed(block.id)}
                 />
               ) : (
                 <AnalysisSummary analysis={analysis} snapshot={snapshot} />
@@ -275,15 +319,50 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           )}
         </main>
 
-        <ChatPanel
-          snapshotId={snapshot.id}
-          blockId={tab === "blocks" && block ? block.id : null}
-          scopeLabel={tab === "blocks" && block ? block.title : "PR completo"}
-          selection={selection}
-          onClearSelection={() => setSelection(null)}
-          onReference={openReference}
-        />
+        <aside aria-label="Asistente y comentarios" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
+          <div role="tablist" className="flex border-b border-zinc-800 text-xs">
+            {(["chat", "drafts"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={aside === t}
+                onClick={() => setAside(t)}
+                className={`flex-1 px-3 py-2 ${aside === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
+              >
+                {t === "chat" ? "Chat" : `Comentarios (${pendingDrafts})`}
+              </button>
+            ))}
+          </div>
+          <div className={aside === "chat" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <ChatPanel
+              snapshotId={snapshot.id}
+              blockId={tab === "blocks" && block ? block.id : null}
+              scopeLabel={tab === "blocks" && block ? block.title : "PR completo"}
+              selection={selection}
+              onClearSelection={() => setSelection(null)}
+              onReference={openReference}
+              onDraft={(text) => {
+                setPrefill(text);
+                setAside("drafts");
+              }}
+            />
+          </div>
+          <div className={aside === "drafts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <DraftsPanel
+              snapshotId={snapshot.id}
+              drafts={drafts}
+              onChange={loadReview}
+              selection={selection}
+              prefill={prefill}
+              onPrefillUsed={() => setPrefill(null)}
+            />
+          </div>
+        </aside>
       </div>
+      {reviewing && (
+        <ReviewDialog snapshotId={snapshot.id} onClose={() => setReviewing(false)} onPublished={loadReview} />
+      )}
     </div>
   );
 }

@@ -3018,7 +3018,10 @@ dependencies = [
  "reviewlens-agents",
  "reviewlens-analysis",
  "reviewlens-core",
+ "reviewlens-diff",
  "reviewlens-git",
+ "reviewlens-github",
+ "reviewlens-review",
  "reviewlens-storage",
  "serde_json",
  "tempfile",
@@ -3086,6 +3089,7 @@ dependencies = [
  "reviewlens-process",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -3098,6 +3102,15 @@ version = "0.1.0"
 dependencies = [
  "reviewlens-core",
  "tokio",
+]
+
+[[package]]
+name = "reviewlens-review"
+version = "0.1.0"
+dependencies = [
+ "reviewlens-core",
+ "reviewlens-diff",
+ "serde_json",
 ]
 
 [[package]]

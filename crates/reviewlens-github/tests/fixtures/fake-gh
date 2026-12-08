@@ -1,0 +1,10 @@
+#!/bin/bash
+# gh simulado: registra argv y stdin junto al script y responde segun FAKE_GH_MODE.
+dir="$(dirname "$0")"
+printf '%s\n' "$@" > "$dir/.args"
+if [ "${*: -1}" = "-" ]; then cat > "$dir/.stdin"; fi
+case "$(cat "$dir/.mode" 2>/dev/null)" in
+  post-ok) echo '{"id": 42, "user": {"login": "kevin"}, "commit_id": "abc", "body": "ok", "html_url": "https://github.com/o/r/pull/1#pullrequestreview-42"}' ;;
+  post-422) echo '{"message":"Unprocessable Entity","errors":["Pull request review thread line must be part of the diff"]}'; echo 'gh: Unprocessable Entity (HTTP 422)' >&2; exit 1 ;;
+  list) echo '[{"id": 7, "user": {"login": "ana"}, "commit_id": "c1", "body": "b", "html_url": null}]' ;;
+esac

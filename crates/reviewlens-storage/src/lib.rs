@@ -8,7 +8,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use reviewlens_core::{
-    Analysis, AppError, ChatMessage, ChatSession, ErrorCode, Snapshot, SnapshotSummary,
+    Analysis, AppError, BlockReview, BlockState, ChatMessage, ChatSession, Draft, ErrorCode,
+    Publication, Snapshot, SnapshotSummary,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -370,6 +371,140 @@ impl Store {
         Ok(())
     }
 
+    pub async fn insert_draft(&self, draft: &Draft) -> Result<(), AppError> {
+        sqlx::query("INSERT INTO drafts (id, snapshot_id, version, status, created_at, payload) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(&draft.id)
+            .bind(&draft.snapshot_id)
+            .bind(draft.version)
+            .bind(enum_str(&draft.status)?)
+            .bind(&draft.created_at)
+            .bind(to_json(draft)?)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn get_draft(&self, id: &str) -> Result<Option<Draft>, AppError> {
+        sqlx::query("SELECT payload FROM drafts WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?
+            .map(|r| from_json(&r.get::<String, _>("payload")))
+            .transpose()
+    }
+
+    /// Guarda `draft` solo si en la base sigue `expected_version`. Devuelve false si cambio.
+    pub async fn replace_draft(
+        &self,
+        draft: &Draft,
+        expected_version: u32,
+    ) -> Result<bool, AppError> {
+        let done = sqlx::query(
+            "UPDATE drafts SET version = ?, status = ?, payload = ? WHERE id = ? AND version = ?",
+        )
+        .bind(draft.version)
+        .bind(enum_str(&draft.status)?)
+        .bind(to_json(draft)?)
+        .bind(&draft.id)
+        .bind(expected_version)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    pub async fn delete_draft(&self, id: &str) -> Result<bool, AppError> {
+        let done = sqlx::query("DELETE FROM drafts WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    pub async fn list_drafts(&self, snapshot_id: &str) -> Result<Vec<Draft>, AppError> {
+        sqlx::query("SELECT payload FROM drafts WHERE snapshot_id = ? ORDER BY created_at, rowid")
+            .bind(snapshot_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?
+            .iter()
+            .map(|r| from_json(&r.get::<String, _>("payload")))
+            .collect()
+    }
+
+    pub async fn set_block_state(
+        &self,
+        snapshot_id: &str,
+        block_id: &str,
+        state: BlockState,
+        at: &str,
+    ) -> Result<(), AppError> {
+        sqlx::query(
+            "INSERT INTO block_states (snapshot_id, block_id, state, updated_at) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (snapshot_id, block_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
+        )
+        .bind(snapshot_id)
+        .bind(block_id)
+        .bind(enum_str(&state)?)
+        .bind(at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn block_states(&self, snapshot_id: &str) -> Result<Vec<BlockReview>, AppError> {
+        sqlx::query(
+            "SELECT block_id, state FROM block_states WHERE snapshot_id = ? ORDER BY block_id",
+        )
+        .bind(snapshot_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?
+        .iter()
+        .map(|r| {
+            Ok(BlockReview {
+                block_id: r.get("block_id"),
+                state: from_json(&format!("\"{}\"", r.get::<String, _>("state")))?,
+            })
+        })
+        .collect()
+    }
+
+    /// Inserta o actualiza el intento de publicacion.
+    pub async fn save_publication(&self, publication: &Publication) -> Result<(), AppError> {
+        sqlx::query(
+            "INSERT INTO publications (id, snapshot_id, payload_hash, status, created_at, payload) VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (id) DO UPDATE SET status = excluded.status, payload = excluded.payload",
+        )
+        .bind(&publication.id)
+        .bind(&publication.snapshot_id)
+        .bind(&publication.payload_hash)
+        .bind(enum_str(&publication.status)?)
+        .bind(&publication.created_at)
+        .bind(to_json(publication)?)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn publications(&self, snapshot_id: &str) -> Result<Vec<Publication>, AppError> {
+        sqlx::query(
+            "SELECT payload FROM publications WHERE snapshot_id = ? ORDER BY created_at, rowid",
+        )
+        .bind(snapshot_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?
+        .iter()
+        .map(|r| from_json(&r.get::<String, _>("payload")))
+        .collect()
+    }
+
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -401,4 +536,14 @@ fn db_error(e: impl std::fmt::Display) -> AppError {
 fn to_json<T: serde::Serialize>(value: &T) -> Result<String, AppError> {
     serde_json::to_string(value)
         .map_err(|e| AppError::new(ErrorCode::Internal, format!("No se pudo serializar: {e}")))
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, AppError> {
+    serde_json::from_str(text)
+        .map_err(|e| AppError::new(ErrorCode::Internal, format!("Dato guardado ilegible: {e}")))
+}
+
+/// Nombre serializado de un enum simple (por ejemplo `Pending` -> "pending").
+fn enum_str<T: serde::Serialize>(value: &T) -> Result<String, AppError> {
+    Ok(to_json(value)?.trim_matches('"').to_string())
 }

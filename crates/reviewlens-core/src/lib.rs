@@ -12,6 +12,7 @@ pub mod diff;
 pub mod error;
 pub mod health;
 pub mod pr;
+pub mod review;
 
 pub use agent::AgentEvent;
 pub use analysis::{
@@ -24,3 +25,7 @@ pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
 pub use health::{AgentInfo, AgentKind, HealthReport, ToolStatus};
 pub use pr::{PrRef, PullRequestMeta, Snapshot, SnapshotSummary};
+pub use review::{
+    BlockReview, BlockState, Draft, DraftInput, DraftStatus, Publication, PublicationStatus,
+    RemoteReview, ReviewEvent, ReviewPreview,
+};

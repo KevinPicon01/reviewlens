@@ -4,6 +4,13 @@ import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AgentKind } from "../bindings/AgentKind";
 import type { AppError } from "../bindings/AppError";
+import type { BlockReview } from "../bindings/BlockReview";
+import type { BlockState } from "../bindings/BlockState";
+import type { Draft } from "../bindings/Draft";
+import type { DraftInput } from "../bindings/DraftInput";
+import type { Publication } from "../bindings/Publication";
+import type { ReviewEvent } from "../bindings/ReviewEvent";
+import type { ReviewPreview } from "../bindings/ReviewPreview";
 import type { ChatEvent } from "../bindings/ChatEvent";
 import type { ChatMessage } from "../bindings/ChatMessage";
 import type { ChatSession } from "../bindings/ChatSession";
@@ -66,4 +73,20 @@ export const chatApi = {
   open: (snapshotId: string, blockId: string | null) => invoke<ChatSession>("open_session", { snapshotId, blockId }),
   remove: (sessionId: string) => invoke<void>("delete_session", { sessionId }),
   cancel: (sessionId: string) => invoke<void>("cancel_chat", { sessionId }),
+};
+
+export const reviewApi = {
+  drafts: (snapshotId: string) => invoke<Draft[]>("list_drafts", { snapshotId }),
+  createDraft: (snapshotId: string, input: DraftInput) => invoke<Draft>("create_draft", { snapshotId, input }),
+  updateDraft: (draftId: string, body: string, version: number) =>
+    invoke<Draft>("update_draft", { draftId, body, version }),
+  deleteDraft: (draftId: string) => invoke<void>("delete_draft", { draftId }),
+  setBlockState: (snapshotId: string, blockId: string, state: BlockState) =>
+    invoke<void>("set_block_state", { snapshotId, blockId, state }),
+  blockStates: (snapshotId: string) => invoke<BlockReview[]>("block_states", { snapshotId }),
+  preview: (snapshotId: string, event: ReviewEvent, body: string) =>
+    invoke<ReviewPreview>("preview_review", { snapshotId, event, body }),
+  publish: (snapshotId: string, event: ReviewEvent, body: string, payloadHash: string) =>
+    invoke<Publication>("publish_review", { snapshotId, event, body, payloadHash }),
+  publications: (snapshotId: string) => invoke<Publication[]>("publications", { snapshotId }),
 };

@@ -1,4 +1,4 @@
-//! Ejecucion acotada de procesos externos: sin shell, sin stdin, con timeout y con
+//! Ejecucion acotada de procesos externos: sin shell, stdin solo explicito, con timeout y con
 //! limite de bytes en stdout y stderr, leidos en paralelo.
 
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use reviewlens_core::{AppError, ErrorCode};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Copy)]
@@ -63,10 +63,26 @@ pub async fn run_with(
     cwd: Option<&Path>,
     limits: Limits,
 ) -> Result<CommandOutput, AppError> {
+    run_input(program, args, env, cwd, None, limits).await
+}
+
+/// Como `run_with`, entregando `input` por stdin (por ejemplo, JSON para `gh api --input -`).
+pub async fn run_input(
+    program: &Path,
+    args: &[&str],
+    env: Option<&[(String, String)]>,
+    cwd: Option<&Path>,
+    input: Option<&[u8]>,
+    limits: Limits,
+) -> Result<CommandOutput, AppError> {
     let mut command = Command::new(program);
     command
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -112,15 +128,24 @@ pub async fn run_with(
         .take()
         .ok_or_else(|| internal("stderr no disponible"))?;
 
+    let stdin = child.stdin.take();
+    let write_input = async move {
+        if let (Some(mut pipe), Some(bytes)) = (stdin, input) {
+            pipe.write_all(bytes).await?;
+            pipe.shutdown().await?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
     let streams = tokio::time::timeout(limits.timeout, async {
         tokio::try_join!(
+            write_input,
             read_limited(stdout, limits.max_stdout),
             read_limited(stderr, limits.max_stderr)
         )
     })
     .await;
 
-    let ((stdout, stdout_overflow), (stderr, stderr_overflow)) = match streams {
+    let ((), (stdout, stdout_overflow), (stderr, stderr_overflow)) = match streams {
         Err(_) => {
             terminate(&mut child).await;
             return Err(AppError::new(

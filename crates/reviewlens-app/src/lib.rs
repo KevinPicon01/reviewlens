@@ -10,14 +10,17 @@ use reviewlens_analysis::{BatchLimits, BatchRunner};
 use tokio_util::sync::CancellationToken;
 
 use reviewlens_core::{
-    AgentKind, Analysis, AnalysisProgress, AppError, ChatEvent, ChatMessage, ChatSession,
-    CodeContext, ErrorCode, FileStatus, MessageStatus, Reference, Role, Selection, Side, Snapshot,
-    WorkspaceStatus, context_target,
+    AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
+    ChatMessage, ChatSession, CodeContext, Draft, DraftInput, DraftStatus, ErrorCode, FileStatus,
+    MessageStatus, Publication, PublicationStatus, Reference, ReviewEvent, ReviewPreview, Role,
+    Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
 
+mod github;
 mod runner;
+pub use github::GitHub;
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
 const AGENT_SETTING: &str = "agent";
@@ -416,6 +419,302 @@ impl App {
         }
     }
 
+    /// Crea un borrador. Anclado: debe estar en el diff oficial. Sin ruta: comentario general.
+    pub async fn create_draft(
+        &self,
+        snapshot_id: &str,
+        input: DraftInput,
+    ) -> Result<Draft, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let body = clean_body(&input.body)?;
+        match (&input.path, input.line) {
+            (Some(path), Some(line)) => {
+                reviewlens_review::validate_anchor(
+                    &snapshot,
+                    path,
+                    input.side,
+                    line,
+                    input.start_line,
+                )
+                .map_err(|e| invalid(&e))?;
+            }
+            (None, None) if input.start_line.is_none() => {}
+            _ => return Err(invalid("Borrador con anclaje incompleto.")),
+        }
+        let now = now_rfc3339();
+        let draft = Draft {
+            id: uuid::Uuid::new_v4().to_string(),
+            snapshot_id: snapshot.id,
+            path: input.path,
+            side: input.side,
+            line: input.line,
+            start_line: input.start_line,
+            body,
+            status: DraftStatus::Pending,
+            version: 1,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        self.store.insert_draft(&draft).await?;
+        Ok(draft)
+    }
+
+    /// Edita el texto si `version` sigue vigente; si no, `CONFLICT`.
+    pub async fn update_draft(
+        &self,
+        draft_id: &str,
+        body: &str,
+        version: u32,
+    ) -> Result<Draft, AppError> {
+        let current = self.draft(draft_id).await?;
+        if current.status == DraftStatus::Published {
+            return Err(invalid(
+                "Ese comentario ya se publico; no se puede editar aqui.",
+            ));
+        }
+        if current.version != version {
+            return Err(conflict());
+        }
+        let updated = Draft {
+            body: clean_body(body)?,
+            version: version + 1,
+            updated_at: now_rfc3339(),
+            ..current
+        };
+        if self.store.replace_draft(&updated, version).await? {
+            Ok(updated)
+        } else {
+            Err(conflict())
+        }
+    }
+
+    pub async fn delete_draft(&self, draft_id: &str) -> Result<(), AppError> {
+        let current = self.draft(draft_id).await?;
+        if current.status == DraftStatus::Published {
+            return Err(invalid("Ese comentario ya se publico; borralo en GitHub."));
+        }
+        self.store.delete_draft(draft_id).await?;
+        Ok(())
+    }
+
+    pub async fn list_drafts(&self, snapshot_id: &str) -> Result<Vec<Draft>, AppError> {
+        self.store.list_drafts(snapshot_id).await
+    }
+
+    async fn draft(&self, draft_id: &str) -> Result<Draft, AppError> {
+        self.store
+            .get_draft(draft_id)
+            .await?
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "El borrador no existe."))
+    }
+
+    /// Revisado significa inspeccionado por el humano, no correcto.
+    pub async fn set_block_state(
+        &self,
+        snapshot_id: &str,
+        block_id: &str,
+        state: BlockState,
+    ) -> Result<(), AppError> {
+        let exists = self
+            .store
+            .get_analysis(snapshot_id)
+            .await?
+            .is_some_and(|a| a.blocks.iter().any(|b| b.id == block_id));
+        if !exists {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "El bloque no existe en el analisis actual.",
+            ));
+        }
+        self.store
+            .set_block_state(snapshot_id, block_id, state, &now_rfc3339())
+            .await
+    }
+
+    pub async fn block_states(&self, snapshot_id: &str) -> Result<Vec<BlockReview>, AppError> {
+        self.store.block_states(snapshot_id).await
+    }
+
+    async fn pending_payload(
+        &self,
+        snapshot: &Snapshot,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<(Vec<Draft>, reviewlens_review::Payload), AppError> {
+        let drafts: Vec<Draft> = self
+            .store
+            .list_drafts(&snapshot.id)
+            .await?
+            .into_iter()
+            .filter(|d| d.status == DraftStatus::Pending)
+            .collect();
+        let payload = reviewlens_review::build_payload(snapshot, event, body, &drafts)
+            .map_err(|e| invalid(&e))?;
+        Ok((drafts, payload))
+    }
+
+    /// Lo que se publicara, exactamente, con identidad, repositorio y SHA.
+    pub async fn preview_review<G: GitHub>(
+        &self,
+        github: &G,
+        snapshot_id: &str,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<ReviewPreview, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let (drafts, payload) = self.pending_payload(&snapshot, event, body).await?;
+        let identity = github.account().await?;
+        let mut warnings = Vec::new();
+        if let Some(analysis) = self.store.get_analysis(snapshot_id).await? {
+            let reviewed: Vec<String> = self
+                .store
+                .block_states(snapshot_id)
+                .await?
+                .into_iter()
+                .filter(|s| s.state == BlockState::Reviewed)
+                .map(|s| s.block_id)
+                .collect();
+            let pending = analysis
+                .blocks
+                .iter()
+                .filter(|b| !reviewed.contains(&b.id))
+                .count();
+            if pending > 0 {
+                warnings.push(format!("{pending} bloque(s) sin marcar como revisado(s)."));
+            }
+        }
+        if identity.eq_ignore_ascii_case(&snapshot.meta.author) && event != ReviewEvent::Comment {
+            warnings.push("GitHub no permite aprobar ni pedir cambios en tu propio PR.".into());
+        }
+        Ok(ReviewPreview {
+            snapshot_id: snapshot.id.clone(),
+            repo: snapshot.pr.full_name(),
+            number: snapshot.pr.number,
+            head_sha: snapshot.meta.head_sha.clone(),
+            identity,
+            event,
+            body: payload.body,
+            comments: drafts.into_iter().filter(|d| d.path.is_some()).collect(),
+            payload: payload.json,
+            payload_hash: payload.hash,
+            warnings,
+        })
+    }
+
+    /// Publica exactamente lo confirmado en la vista previa. Guarda el intento antes de
+    /// enviarlo y nunca reintenta solo: un timeout se reconcilia consultando GitHub.
+    pub async fn publish_review<G: GitHub>(
+        &self,
+        github: &G,
+        snapshot_id: &str,
+        event: ReviewEvent,
+        body: &str,
+        confirmed_hash: &str,
+    ) -> Result<Publication, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let previous = self.store.publications(snapshot_id).await?;
+        if previous
+            .iter()
+            .any(|p| p.payload_hash == confirmed_hash && p.status == PublicationStatus::Published)
+        {
+            return Err(invalid("Esta revision ya se publico."));
+        }
+        let (drafts, payload) = self.pending_payload(&snapshot, event, body).await?;
+        if payload.hash != confirmed_hash {
+            return Err(invalid(
+                "El contenido cambio desde la vista previa. Revisala de nuevo antes de publicar.",
+            ));
+        }
+        let head = &snapshot.meta.head_sha;
+        let remote_head = github.head_sha(&snapshot.pr).await?;
+        if &remote_head != head {
+            return Err(invalid(&format!(
+                "El PR cambio (nuevo commit {}). Actualizalo y revisa de nuevo antes de publicar.",
+                short(&remote_head)
+            )));
+        }
+
+        let mut publication = Publication {
+            id: uuid::Uuid::new_v4().to_string(),
+            snapshot_id: snapshot.id.clone(),
+            payload_hash: payload.hash.clone(),
+            event,
+            status: PublicationStatus::Pending,
+            remote_id: None,
+            html_url: None,
+            message: None,
+            warnings: Vec::new(),
+            created_at: now_rfc3339(),
+        };
+        self.store.save_publication(&publication).await?;
+
+        let remote = match github.post_review(&snapshot.pr, &payload.json).await {
+            Ok(review) => Some(review),
+            Err(e) if e.code == ErrorCode::Timeout => {
+                let identity = github.account().await.ok();
+                let found = github
+                    .list_reviews(&snapshot.pr)
+                    .await
+                    .ok()
+                    .and_then(|reviews| {
+                        reviews.into_iter().find(|r| {
+                            &r.commit_id == head
+                                && r.body == payload.body
+                                && identity
+                                    .as_ref()
+                                    .is_none_or(|me| r.user.eq_ignore_ascii_case(me))
+                        })
+                    });
+                if found.is_none() {
+                    publication.status = PublicationStatus::Unknown;
+                    publication.message = Some(
+                        "No se pudo confirmar si la revision se publico. Revisa el PR en GitHub antes de intentarlo de nuevo."
+                            .into(),
+                    );
+                }
+                found
+            }
+            Err(e) => {
+                publication.status = PublicationStatus::Failed;
+                publication.message = Some(e.message);
+                None
+            }
+        };
+
+        if let Some(review) = remote {
+            publication.status = PublicationStatus::Published;
+            publication.remote_id = Some(review.id);
+            publication.html_url = review.html_url;
+            for draft in drafts {
+                let version = draft.version;
+                let done = Draft {
+                    status: DraftStatus::Published,
+                    version: version + 1,
+                    updated_at: now_rfc3339(),
+                    ..draft
+                };
+                self.store.replace_draft(&done, version).await?;
+            }
+            match github.head_sha(&snapshot.pr).await {
+                Ok(after) if &after != head => publication.warnings.push(format!(
+                    "El PR recibio un nuevo commit ({}) durante la publicacion; la revision quedo sobre {}.",
+                    short(&after),
+                    short(head)
+                )),
+                Ok(_) => {}
+                Err(_) => publication
+                    .warnings
+                    .push("No se pudo verificar el head despues de publicar.".into()),
+            }
+        }
+        self.store.save_publication(&publication).await?;
+        Ok(publication)
+    }
+
+    pub async fn publications(&self, snapshot_id: &str) -> Result<Vec<Publication>, AppError> {
+        self.store.publications(snapshot_id).await
+    }
+
     pub async fn analysis(&self, snapshot_id: &str) -> Result<Option<Analysis>, AppError> {
         self.store.get_analysis(snapshot_id).await
     }
@@ -577,4 +876,23 @@ fn now_rfc3339() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
+}
+
+fn clean_body(body: &str) -> Result<String, AppError> {
+    let body = body.trim();
+    if body.is_empty() || body.chars().count() > reviewlens_review::MAX_COMMENT_CHARS {
+        return Err(invalid("El comentario esta vacio o es demasiado largo."));
+    }
+    Ok(body.to_string())
+}
+
+fn conflict() -> AppError {
+    AppError::new(
+        ErrorCode::Conflict,
+        "El borrador cambio en otra parte. Recarga y vuelve a editar.",
+    )
+}
+
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }

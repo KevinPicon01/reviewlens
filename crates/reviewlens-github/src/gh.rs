@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use reviewlens_core::{AppError, ErrorCode, PrRef, PullRequestMeta, Snapshot};
+use reviewlens_core::{AppError, ErrorCode, PrRef, PullRequestMeta, RemoteReview, Snapshot};
 use serde::Deserialize;
 
 use reviewlens_process::exec::{self, CommandOutput, Limits};
@@ -15,7 +15,7 @@ baseRefOid,headRefOid,url,additions,deletions,changedFiles";
 
 const INSTALL_HINT: &str = "Instala GitHub CLI (brew install gh) y ejecuta `gh auth login`.";
 
-/// Cliente de solo lectura sobre `gh`. No escribe en GitHub.
+/// Cliente sobre `gh`. Solo escribe en GitHub al publicar una revision confirmada.
 #[derive(Debug, Clone)]
 pub struct Gh {
     path: PathBuf,
@@ -26,6 +26,11 @@ impl Gh {
         tools::resolve("gh")
             .map(|path| Self { path })
             .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, INSTALL_HINT))
+    }
+
+    /// Para pruebas con un `gh` simulado.
+    pub fn with_executable(path: PathBuf) -> Self {
+        Self { path }
     }
 
     pub fn path(&self) -> &Path {
@@ -108,6 +113,51 @@ impl Gh {
             ErrorCode::ExternalCommandFailed,
             "El PR cambio mientras se importaba. Intenta nuevamente.",
         ))
+    }
+
+    /// Publica una revision: `gh api --method POST .../reviews --input -` con el JSON por stdin.
+    pub async fn post_review(&self, pr: &PrRef, payload: &str) -> Result<RemoteReview, AppError> {
+        let endpoint = reviews_endpoint(pr);
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let out = exec::run_input(
+            &self.path,
+            &["api", "--method", "POST", &endpoint, "--input", "-"],
+            None,
+            None,
+            Some(payload.as_bytes()),
+            limits,
+        )
+        .await?;
+        if !out.success {
+            return Err(classify_failure(&format!(
+                "{}\n{}",
+                out.stderr_text(),
+                out.stdout_text()
+            )));
+        }
+        let review: GhReview = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de GitHub ilegible: {e}"),
+            )
+        })?;
+        Ok(review.into())
+    }
+
+    /// Revisiones del PR, para reconciliar una publicacion ambigua.
+    pub async fn list_reviews(&self, pr: &PrRef) -> Result<Vec<RemoteReview>, AppError> {
+        let endpoint = format!("{}?per_page=100", reviews_endpoint(pr));
+        let out = self.run(&["api", &endpoint], Limits::default()).await?;
+        let reviews: Vec<GhReview> = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de GitHub ilegible: {e}"),
+            )
+        })?;
+        Ok(reviews.into_iter().map(Into::into).collect())
     }
 
     async fn run(&self, args: &[&str], limits: Limits) -> Result<CommandOutput, AppError> {
@@ -257,5 +307,34 @@ mod tests {
         let other = classify_failure(&"x".repeat(1000));
         assert_eq!(other.code, ErrorCode::ExternalCommandFailed);
         assert!(other.message.len() < 320);
+    }
+}
+
+fn reviews_endpoint(pr: &PrRef) -> String {
+    format!("repos/{}/{}/pulls/{}/reviews", pr.owner, pr.repo, pr.number)
+}
+
+#[derive(Deserialize)]
+struct GhReview {
+    id: u64,
+    #[serde(default)]
+    user: Option<GhAuthor>,
+    #[serde(default)]
+    commit_id: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+}
+
+impl From<GhReview> for RemoteReview {
+    fn from(r: GhReview) -> Self {
+        Self {
+            id: r.id,
+            user: r.user.map(|u| u.login).unwrap_or_default(),
+            commit_id: r.commit_id.unwrap_or_default(),
+            body: r.body.unwrap_or_default(),
+            html_url: r.html_url,
+        }
     }
 }

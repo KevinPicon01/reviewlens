@@ -15,6 +15,8 @@ type Props = {
   selection: Selection | null;
   onClearSelection: () => void;
   onReference: (reference: Reference) => void;
+  /** Convierte una respuesta en borrador editable. */
+  onDraft: (text: string) => void;
 };
 
 const SUGGESTIONS = [
@@ -23,7 +25,7 @@ const SUGGESTIONS = [
   "Que tests faltan para cubrir este cambio?",
 ];
 
-export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearSelection, onReference }: Props) {
+export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearSelection, onReference, onDraft }: Props) {
   const [session, setSession] = useState<ChatSession | null>(null);
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearS
   };
 
   return (
-    <aside aria-label="Chat con el agente" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
+    <div aria-label="Chat con el agente" className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2 text-xs">
         <span className="min-w-0 flex-1 truncate text-zinc-300" title={scopeLabel}>
           Chat: {scopeLabel}
@@ -124,7 +126,7 @@ export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearS
           </div>
         )}
         {session?.messages.map((m) => (
-          <Message key={m.id} message={m} onReference={onReference} />
+          <Message key={m.id} message={m} onReference={onReference} onDraft={onDraft} />
         ))}
         {pending !== null && (
           <div className="rounded bg-zinc-900 p-2">
@@ -194,11 +196,19 @@ export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearS
           )}
         </div>
       </form>
-    </aside>
+    </div>
   );
 }
 
-function Message({ message, onReference }: { message: ChatMessage; onReference: (r: Reference) => void }) {
+function Message({
+  message,
+  onReference,
+  onDraft,
+}: {
+  message: ChatMessage;
+  onReference: (r: Reference) => void;
+  onDraft: (text: string) => void;
+}) {
   const user = message.role === "user";
   return (
     <div className={user ? "ml-6 rounded bg-sky-950/50 p-2" : "rounded bg-zinc-900 p-2"}>
@@ -228,6 +238,15 @@ function Message({ message, onReference }: { message: ChatMessage; onReference: 
         <p className="mt-1 text-xs text-amber-300">
           {message.status === "cancelled" ? "Respuesta cancelada (parcial)." : "La respuesta fallo (parcial)."}
         </p>
+      )}
+      {!user && message.content && (
+        <button
+          type="button"
+          onClick={() => onDraft(message.content)}
+          className="mt-1 text-xs text-zinc-500 hover:text-sky-300"
+        >
+          Convertir en borrador
+        </button>
       )}
     </div>
   );
