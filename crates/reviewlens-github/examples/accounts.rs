@@ -7,7 +7,9 @@ use reviewlens_github::{Gh, parse_pr_url};
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let gh = Gh::locate().expect("gh");
-    let pr = std::env::args().nth(1).map(|u| parse_pr_url(&u).expect("url"));
+    let pr = std::env::args()
+        .nth(1)
+        .map(|u| parse_pr_url(&u).expect("url"));
     for account in gh.accounts().await.expect("cuentas") {
         let label = if account.active { " (activa)" } else { "" };
         let access = match &pr {

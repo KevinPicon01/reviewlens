@@ -420,6 +420,16 @@ async fn set_repo_account(
     app.set_repo_account(&owner, &repo, login.as_deref()).await
 }
 
+#[tauri::command]
+async fn get_retention_days(app: State<'_, App>) -> Result<u32, AppError> {
+    app.retention_days().await
+}
+
+#[tauri::command]
+async fn set_retention_days(app: State<'_, App>, days: u32) -> Result<(), AppError> {
+    app.set_retention_days(days).await
+}
+
 fn internal(message: &str) -> AppError {
     AppError::new(ErrorCode::Internal, message)
 }
@@ -439,7 +449,11 @@ async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
     }
     let store = Store::open(&data_dir.join("reviewlens.sqlite")).await?;
     let app = App::new(store).with_work_dir(data_dir.join("work"));
-    app.recover_publications().await?;
+    // Antes de aceptar comandos: un intento Pendiente no puede quedar como tal.
+    let recovered = app.recover_publications().await?;
+    if recovered > 0 {
+        log::warn!("{recovered} publicacion(es) interrumpidas quedaron como desconocidas");
+    }
     Ok(app)
 }
 
@@ -448,6 +462,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .max_file_size(1_000_000)
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?;
             let state =
@@ -463,6 +483,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_health,
             refresh_pr,
+            get_retention_days,
+            set_retention_days,
             repo_accounts,
             set_repo_account,
             review_delta,

@@ -105,3 +105,8 @@ export const accountApi = {
   set: (owner: string, repo: string, login: string | null) =>
     invoke<void>("set_repo_account", { owner, repo, login }),
 };
+
+export const prefsApi = {
+  retentionDays: () => invoke<number>("get_retention_days"),
+  setRetentionDays: (days: number) => invoke<void>("set_retention_days", { days }),
+};

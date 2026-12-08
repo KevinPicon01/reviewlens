@@ -26,3 +26,18 @@ async fn repo_account_is_saved_case_insensitively() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn retention_days_are_validated_and_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = reviewlens_storage::Store::open(&dir.path().join("db.sqlite"))
+        .await
+        .unwrap();
+    let app = App::new(store);
+    assert_eq!(app.retention_days().await.unwrap(), 30);
+    app.set_retention_days(7).await.unwrap();
+    assert_eq!(app.retention_days().await.unwrap(), 7);
+    assert!(app.set_retention_days(0).await.is_err());
+    assert!(app.set_retention_days(366).await.is_err());
+    assert_eq!(app.retention_days().await.unwrap(), 7);
+}

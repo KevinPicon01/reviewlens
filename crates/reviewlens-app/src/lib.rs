@@ -763,17 +763,36 @@ impl App {
         }
     }
 
+    pub async fn retention_days(&self) -> Result<u32, AppError> {
+        Ok(self
+            .store
+            .get_setting(RETENTION_SETTING)
+            .await?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(DEFAULT_RETENTION_DAYS))
+    }
+
+    /// Dias que se conservan las refs de PRs cerrados: de 1 a 365.
+    pub async fn set_retention_days(&self, days: u32) -> Result<(), AppError> {
+        if !(1..=365).contains(&days) {
+            return Err(invalid("La retencion debe estar entre 1 y 365 dias."));
+        }
+        self.store
+            .set_setting(RETENTION_SETTING, &days.to_string())
+            .await
+    }
+
     /// Mantenimiento al iniciar, sin bloquear la interfaz. Los errores no detienen la app.
     pub async fn startup_maintenance(&self) {
         let days = self
-            .store
-            .get_setting(RETENTION_SETTING)
+            .retention_days()
             .await
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse().ok())
             .unwrap_or(DEFAULT_RETENTION_DAYS);
-        let _ = self.cleanup_refs(&now_rfc3339(), days).await;
+        match self.cleanup_refs(&now_rfc3339(), days).await {
+            Ok(0) => {}
+            Ok(n) => log::info!("limpieza de refs: {n} PR(s) liberados"),
+            Err(e) => log::warn!("limpieza de refs fallo: {:?}", e.code),
+        }
     }
 
     /// Libera refs propias que ya no sirven: PRs cerrados o integrados hace mas de
@@ -788,11 +807,22 @@ impl App {
         let latest = self.store.list_recent(u32::MAX).await?;
         let mut cleaned = 0;
         for (owner, repo, path) in self.store.linked_repos().await? {
-            let Ok(git) = GitRepo::open(Path::new(&path)).await else {
-                continue;
+            let git = match GitRepo::open(Path::new(&path)).await {
+                Ok(git) => git,
+                Err(e) => {
+                    log::warn!("limpieza de refs: se omite {owner}/{repo}: {:?}", e.code);
+                    continue;
+                }
             };
-            let Ok(numbers) = git.own_pr_numbers().await else {
-                continue;
+            let numbers = match git.own_pr_numbers().await {
+                Ok(numbers) => numbers,
+                Err(e) => {
+                    log::warn!(
+                        "limpieza de refs: no se listaron refs de {owner}/{repo}: {:?}",
+                        e.code
+                    );
+                    continue;
+                }
             };
             for number in numbers {
                 let summary = latest.iter().find(|s| {
@@ -808,8 +838,14 @@ impl App {
                                 .is_ok_and(|at| at < cutoff)
                     }
                 };
-                if expired && git.delete_pr_refs(number).await.is_ok() {
-                    cleaned += 1;
+                if expired {
+                    match git.delete_pr_refs(number).await {
+                        Ok(_) => cleaned += 1,
+                        Err(e) => log::warn!(
+                            "limpieza de refs: fallo en {owner}/{repo}#{number}: {:?}",
+                            e.code
+                        ),
+                    }
                 }
             }
         }

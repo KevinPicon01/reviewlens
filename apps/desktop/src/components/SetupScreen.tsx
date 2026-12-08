@@ -1,3 +1,4 @@
+import { Preferences } from "./Preferences";
 import { useEffect, useState } from "react";
 import type { AppError } from "../bindings/AppError";
 import type { AgentInfo } from "../bindings/AgentInfo";
@@ -179,6 +180,8 @@ export function SetupScreen({ onOpen }: Props) {
           </ul>
         </section>
       )}
+
+      <Preferences />
     </main>
   );
 }

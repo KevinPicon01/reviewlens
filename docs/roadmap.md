@@ -71,4 +71,4 @@ Hardening y piloto. Ver la especificacion.
 ## E5: hardening
 
 - [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
-- [x] Limpieza de refs propias al iniciar.
+- [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
