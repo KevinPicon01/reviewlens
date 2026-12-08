@@ -6,6 +6,6 @@
 pub mod gh;
 pub mod pr_url;
 
-pub use gh::Gh;
+pub use gh::{Gh, validate_login};
 pub use pr_url::parse_pr_url;
 pub use reviewlens_process::{exec, tools};

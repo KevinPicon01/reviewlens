@@ -731,6 +731,38 @@ impl App {
         Ok(publication)
     }
 
+    /// Cuenta de gh elegida para un repositorio (None: la activa de gh).
+    pub async fn repo_account(&self, owner: &str, repo: &str) -> Result<Option<String>, AppError> {
+        Ok(self
+            .store
+            .get_setting(&account_key(owner, repo))
+            .await?
+            .filter(|v| !v.is_empty()))
+    }
+
+    pub async fn set_repo_account(
+        &self,
+        owner: &str,
+        repo: &str,
+        login: Option<&str>,
+    ) -> Result<(), AppError> {
+        if let Some(login) = login {
+            reviewlens_github::validate_login(login)?;
+        }
+        self.store
+            .set_setting(&account_key(owner, repo), login.unwrap_or_default())
+            .await
+    }
+
+    /// Cliente gh para un repositorio, con su cuenta elegida si la hay.
+    pub async fn gh_for(&self, owner: &str, repo: &str) -> Result<reviewlens_github::Gh, AppError> {
+        let gh = reviewlens_github::Gh::locate()?;
+        match self.repo_account(owner, repo).await? {
+            Some(login) => gh.with_account(&login),
+            None => Ok(gh),
+        }
+    }
+
     /// Mantenimiento al iniciar, sin bloquear la interfaz. Los errores no detienen la app.
     pub async fn startup_maintenance(&self) {
         let days = self
@@ -1071,6 +1103,14 @@ impl App {
             invalid("Vincula el repositorio local del PR para ver contexto y archivos completos.")
         })
     }
+}
+
+fn account_key(owner: &str, repo: &str) -> String {
+    format!(
+        "gh_account:{}/{}",
+        owner.to_lowercase(),
+        repo.to_lowercase()
+    )
 }
 
 /// Dias que se conservan las refs de un PR cerrado o integrado.

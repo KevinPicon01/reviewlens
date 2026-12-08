@@ -69,3 +69,22 @@ pub struct AgentInfo {
     /// Pasos para el usuario despues de abrir la Terminal.
     pub login_steps: String,
 }
+
+/// Cuenta de github.com autenticada en `gh`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GhAccount {
+    pub login: String,
+    /// Es la cuenta activa de `gh` (la que se usa si el repo no elige otra).
+    pub active: bool,
+}
+
+/// Cuentas disponibles y la elegida para un repositorio (`None`: la activa de gh).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RepoAccounts {
+    pub accounts: Vec<GhAccount>,
+    pub selected: Option<String>,
+}

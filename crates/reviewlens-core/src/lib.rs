@@ -25,7 +25,7 @@ pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_targe
 pub use delta::{Checkpoint, DeltaMode, ReviewDelta};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
-pub use health::{AgentInfo, AgentKind, HealthReport, ToolStatus};
+pub use health::{AgentInfo, AgentKind, GhAccount, HealthReport, RepoAccounts, ToolStatus};
 pub use pr::{PrRef, PullRequestMeta, Snapshot, SnapshotSummary};
 pub use review::{
     BlockReview, BlockState, Draft, DraftInput, DraftStatus, Publication, PublicationStatus,

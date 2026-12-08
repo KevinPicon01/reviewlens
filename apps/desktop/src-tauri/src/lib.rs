@@ -11,7 +11,7 @@ use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
-    Publication, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
+    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
     SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
@@ -95,8 +95,31 @@ async fn open_agent_login(kind: AgentKind) -> Result<(), AppError> {
 #[tauri::command]
 async fn import_pr(app: State<'_, App>, url: String) -> Result<Snapshot, AppError> {
     let pr = parse_pr_url(&url)?;
-    let snapshot = Gh::locate()?.import(&pr).await?;
-    app.register_snapshot(snapshot).await
+    let error = match app.gh_for(&pr.owner, &pr.repo).await?.import(&pr).await {
+        Ok(snapshot) => return app.register_snapshot(snapshot).await,
+        Err(e) => e,
+    };
+    // Un repo privado puede ser visible solo para otra cuenta de gh (por ejemplo, la
+    // personal cuando la activa es la de trabajo). Se prueba con las demas cuentas y se
+    // recuerda la que funcione; la cuenta activa de gh no cambia.
+    if error.code != ErrorCode::NotFound || app.repo_account(&pr.owner, &pr.repo).await?.is_some() {
+        return Err(error);
+    }
+    let gh = Gh::locate()?;
+    for account in gh.accounts().await.unwrap_or_default() {
+        if account.active {
+            continue;
+        }
+        let Ok(other) = gh.clone().with_account(&account.login) else {
+            continue;
+        };
+        if let Ok(snapshot) = other.import(&pr).await {
+            app.set_repo_account(&pr.owner, &pr.repo, Some(&account.login))
+                .await?;
+            return app.register_snapshot(snapshot).await;
+        }
+    }
+    Err(error)
 }
 
 #[tauri::command]
@@ -318,8 +341,8 @@ async fn preview_review(
     event: ReviewEvent,
     body: String,
 ) -> Result<ReviewPreview, AppError> {
-    app.preview_review(&Gh::locate()?, &snapshot_id, event, &body)
-        .await
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.preview_review(&gh, &snapshot_id, event, &body).await
 }
 
 /// Publica solo si `payload_hash` coincide con la vista previa confirmada por el usuario.
@@ -331,7 +354,8 @@ async fn publish_review(
     body: String,
     payload_hash: String,
 ) -> Result<Publication, AppError> {
-    app.publish_review(&Gh::locate()?, &snapshot_id, event, &body, &payload_hash)
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.publish_review(&gh, &snapshot_id, event, &body, &payload_hash)
         .await
 }
 
@@ -347,7 +371,8 @@ async fn publications(
 #[tauri::command]
 async fn refresh_pr(app: State<'_, App>, snapshot_id: String) -> Result<Snapshot, AppError> {
     let current = app.snapshot(&snapshot_id).await?;
-    let fresh = Gh::locate()?.import(&current.pr).await?;
+    let gh = app.gh_for(&current.pr.owner, &current.pr.repo).await?;
+    let fresh = gh.import(&current.pr).await?;
     app.register_snapshot(fresh).await
 }
 
@@ -361,11 +386,38 @@ async fn mark_snapshot_reviewed(
     app: State<'_, App>,
     snapshot_id: String,
 ) -> Result<Checkpoint, AppError> {
-    let identity = match Gh::locate() {
+    let identity = match gh_for_snapshot(&app, &snapshot_id).await {
         Ok(gh) => gh.account().await.ok(),
         Err(_) => None,
     };
     app.mark_snapshot_reviewed(&snapshot_id, identity).await
+}
+
+async fn gh_for_snapshot(app: &App, snapshot_id: &str) -> Result<Gh, AppError> {
+    let snapshot = app.snapshot(snapshot_id).await?;
+    app.gh_for(&snapshot.pr.owner, &snapshot.pr.repo).await
+}
+
+/// Cuentas de github.com con sesion en gh y la elegida para el repositorio.
+#[tauri::command]
+async fn repo_accounts(
+    app: State<'_, App>,
+    owner: String,
+    repo: String,
+) -> Result<RepoAccounts, AppError> {
+    let accounts = Gh::locate()?.accounts().await?;
+    let selected = app.repo_account(&owner, &repo).await?;
+    Ok(RepoAccounts { accounts, selected })
+}
+
+#[tauri::command]
+async fn set_repo_account(
+    app: State<'_, App>,
+    owner: String,
+    repo: String,
+    login: Option<String>,
+) -> Result<(), AppError> {
+    app.set_repo_account(&owner, &repo, login.as_deref()).await
 }
 
 fn internal(message: &str) -> AppError {
@@ -411,6 +463,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_health,
             refresh_pr,
+            repo_accounts,
+            set_repo_account,
             review_delta,
             mark_snapshot_reviewed,
             set_agent,

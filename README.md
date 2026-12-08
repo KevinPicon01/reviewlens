@@ -126,11 +126,16 @@ expande el código alrededor de cada cambio y calcula deltas entre commits:
    tus ramas, tu working tree y tu stash no se tocan. Las refs de PRs cerrados se limpian
    solas a los 30 días.
 
-### Cuenta de GitHub con la que se publica
+### Varias cuentas de GitHub (personal y trabajo)
 
-ReviewLens publica con la cuenta activa de `gh`, y la vista previa de la revisión muestra
-esa identidad antes de confirmar. Si usas varias cuentas (por ejemplo, personal y de
-trabajo), revisa cuál está activa con `gh auth status`.
+Si tienes más de una cuenta en `gh` (`gh auth status` las lista), el encabezado del PR
+muestra el selector **Cuenta**. La cuenta elegida se usa para importar, actualizar y
+publicar en ese repositorio, sin cambiar la cuenta activa de `gh` en tu terminal.
+
+Al importar un PR que la cuenta activa no puede ver (por ejemplo, un repo personal privado
+cuando la activa es la de trabajo), ReviewLens prueba con tus otras cuentas y recuerda la
+que funcione. La vista previa de la revisión siempre muestra la identidad con la que se
+publicará.
 
 ---
 
@@ -138,6 +143,7 @@ trabajo), revisa cuál está activa con `gh auth status`.
 
 | Síntoma | Causa probable y solución |
 | --- | --- |
+| "No se encontro el PR" en un repo privado | Ninguna cuenta de `gh` tiene acceso. Inicia sesión con la cuenta correcta (`gh auth login`) y vuelve a importar. |
 | No se encuentra `gh` o `git` | Instálalo (pasos 1 y 4). La app busca en las rutas de Homebrew y del sistema. |
 | El agente aparece sin sesión | Ejecuta el login del agente (por ejemplo, `claude`) y pulsa "Ya inicie sesion". |
 | Codex "responde con error" | Su instalación está incompleta. Reinstala con `npm install -g @openai/codex`. |
@@ -153,7 +159,9 @@ SQLite y copias temporales para el agente). Borrar esa carpeta reinicia la app.
 
 ## Privacidad y seguridad
 
-- **GitHub**: la autenticación es de `gh`. ReviewLens no maneja tokens.
+- **GitHub**: la autenticación es de `gh`. Para una cuenta distinta de la activa,
+  ReviewLens pide el token a `gh` en cada operación y lo pasa solo a ese proceso de `gh`:
+  no lo guarda, no lo muestra, no lo comparte con el agente y lo redacta de los errores.
 - **Agente en solo lectura**: Claude Code se ejecuta con `Read`, `Grep` y `Glob` limitados a
   una copia temporal del PR (sin secretos habituales, symlinks ni submódulos), sin hooks,
   MCP ni plugins del usuario y con un entorno mínimo sin credenciales de Git ni GitHub. Si

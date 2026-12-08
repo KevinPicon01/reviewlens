@@ -67,3 +67,8 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 ## E5
 
 Hardening y piloto. Ver la especificacion.
+
+## E5: hardening
+
+- [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
+- [x] Limpieza de refs propias al iniciar.

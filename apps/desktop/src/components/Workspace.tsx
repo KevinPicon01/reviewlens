@@ -14,6 +14,7 @@ import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
@@ -189,6 +190,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
             {meta.isDraft && " · Draft"} &middot; {meta.state.toLowerCase()}
           </p>
         </div>
+        <AccountPicker owner={pr.owner} repo={pr.repo} />
         <span className="text-xs">
           <span className="text-emerald-400">+{totals.add}</span>{" "}
           <span className="text-red-400">-{totals.del}</span>

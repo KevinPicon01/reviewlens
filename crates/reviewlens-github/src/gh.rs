@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use reviewlens_core::{AppError, ErrorCode, PrRef, PullRequestMeta, RemoteReview, Snapshot};
+use reviewlens_core::{
+    AppError, ErrorCode, GhAccount, PrRef, PullRequestMeta, RemoteReview, Snapshot,
+};
 use serde::Deserialize;
 
 use reviewlens_process::exec::{self, CommandOutput, Limits};
@@ -19,18 +21,87 @@ const INSTALL_HINT: &str = "Instala GitHub CLI (brew install gh) y ejecuta `gh a
 #[derive(Debug, Clone)]
 pub struct Gh {
     path: PathBuf,
+    /// Cuenta elegida para este repositorio. `None` usa la cuenta activa de `gh`.
+    account: Option<String>,
 }
 
 impl Gh {
     pub fn locate() -> Result<Self, AppError> {
         tools::resolve("gh")
-            .map(|path| Self { path })
+            .map(|path| Self {
+                path,
+                account: None,
+            })
             .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, INSTALL_HINT))
     }
 
     /// Para pruebas con un `gh` simulado.
     pub fn with_executable(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            account: None,
+        }
+    }
+
+    /// Opera con otra cuenta autenticada en `gh`, sin cambiar la activa: cada comando
+    /// recibe el token de esa cuenta en `GH_TOKEN`, solo en memoria.
+    pub fn with_account(mut self, login: &str) -> Result<Self, AppError> {
+        let valid = (1..=39).contains(&login.len())
+            && !login.starts_with('-')
+            && login
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if !valid {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Cuenta de GitHub invalida.",
+            ));
+        }
+        self.account = Some(login.to_string());
+        Ok(self)
+    }
+
+    pub fn account_override(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    /// Cuentas de github.com con sesion en `gh`.
+    pub async fn accounts(&self) -> Result<Vec<GhAccount>, AppError> {
+        let out = exec::run(
+            &self.path,
+            &["auth", "status", "--json", "hosts"],
+            Limits::default(),
+        )
+        .await?;
+        #[derive(Deserialize)]
+        struct Status {
+            hosts: std::collections::HashMap<String, Vec<Entry>>,
+        }
+        #[derive(Deserialize)]
+        struct Entry {
+            login: String,
+            #[serde(default)]
+            active: bool,
+        }
+        let status: Status = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de gh ilegible: {e}"),
+            )
+        })?;
+        Ok(status
+            .hosts
+            .get("github.com")
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| GhAccount {
+                        login: e.login.clone(),
+                        active: e.active,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub fn path(&self) -> &Path {
@@ -122,21 +193,16 @@ impl Gh {
             timeout: Duration::from_secs(60),
             ..Limits::default()
         };
-        let out = exec::run_input(
-            &self.path,
-            &["api", "--method", "POST", &endpoint, "--input", "-"],
-            None,
-            None,
-            Some(payload.as_bytes()),
-            limits,
-        )
-        .await?;
+        let (out, token) = self
+            .raw(
+                &["api", "--method", "POST", &endpoint, "--input", "-"],
+                Some(payload.as_bytes()),
+                limits,
+            )
+            .await?;
         if !out.success {
-            return Err(classify_failure(&format!(
-                "{}\n{}",
-                out.stderr_text(),
-                out.stdout_text()
-            )));
+            let error = classify_failure(&format!("{}\n{}", out.stderr_text(), out.stdout_text()));
+            return Err(redact(error, token.as_deref()));
         }
         let review: GhReview = serde_json::from_slice(&out.stdout).map_err(|e| {
             AppError::new(
@@ -161,12 +227,60 @@ impl Gh {
     }
 
     async fn run(&self, args: &[&str], limits: Limits) -> Result<CommandOutput, AppError> {
-        let out = exec::run(&self.path, args, limits).await?;
+        let (out, token) = self.raw(args, None, limits).await?;
         if out.success {
             Ok(out)
         } else {
-            Err(classify_failure(&out.stderr_text()))
+            Err(redact(
+                classify_failure(&out.stderr_text()),
+                token.as_deref(),
+            ))
         }
+    }
+
+    /// Ejecuta gh. Con cuenta elegida, agrega su token en `GH_TOKEN` y lo devuelve para
+    /// poder redactarlo de los errores.
+    async fn raw(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+        limits: Limits,
+    ) -> Result<(CommandOutput, Option<String>), AppError> {
+        let Some(login) = &self.account else {
+            let out = exec::run_input(&self.path, args, None, None, input, limits).await?;
+            return Ok((out, None));
+        };
+        let token = self.token_for(login).await?;
+        let mut env: Vec<(String, String)> = std::env::vars()
+            .filter(|(k, _)| k != "GH_TOKEN" && k != "GITHUB_TOKEN")
+            .collect();
+        env.push(("GH_TOKEN".into(), token.clone()));
+        let out = exec::run_input(&self.path, args, Some(&env), None, input, limits)
+            .await
+            .map_err(|e| redact(e, Some(&token)))?;
+        Ok((out, Some(token)))
+    }
+
+    async fn token_for(&self, login: &str) -> Result<String, AppError> {
+        let not_authenticated = || {
+            AppError::new(
+                ErrorCode::NotAuthenticated,
+                format!(
+                    "La cuenta {login} no tiene sesion en gh. Ejecuta `gh auth login` con esa cuenta o elige otra para este repositorio."
+                ),
+            )
+        };
+        let out = exec::run(
+            &self.path,
+            &["auth", "token", "-u", login, "--hostname", "github.com"],
+            Limits::default(),
+        )
+        .await?;
+        let token = out.stdout_text().trim().to_string();
+        if !out.success || token.is_empty() {
+            return Err(not_authenticated());
+        }
+        Ok(token)
     }
 }
 
@@ -219,6 +333,31 @@ fn parse_meta(json: &[u8]) -> Result<PullRequestMeta, AppError> {
 }
 
 /// Traduce el stderr de `gh` a un error accionable, sin propagar texto ilimitado.
+/// Login de GitHub: alfanumerico y guiones, 1 a 39 caracteres, sin guion inicial.
+pub fn validate_login(login: &str) -> Result<(), AppError> {
+    let valid = (1..=39).contains(&login.len())
+        && !login.starts_with('-')
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Cuenta de GitHub invalida.",
+        ))
+    }
+}
+
+/// Quita el token de cualquier mensaje, por si gh lo repitiera.
+fn redact(mut error: AppError, token: Option<&str>) -> AppError {
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        error.message = error.message.replace(token, "[token]");
+    }
+    error
+}
+
 fn classify_failure(stderr: &str) -> AppError {
     let lower = stderr.to_lowercase();
     if lower.contains("gh auth login")

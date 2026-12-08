@@ -2,9 +2,19 @@
 # gh simulado: registra argv y stdin junto al script y responde segun FAKE_GH_MODE.
 dir="$(dirname "$0")"
 printf '%s\n' "$@" > "$dir/.args"
+echo "$* | token=${GH_TOKEN:-none}" >> "$dir/.calls"
+if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+  if [ "$4" = "KevinPicon01" ]; then echo "tok-SECRETO-123"; exit 0; fi
+  echo "no oauth token found for github.com account $4" >&2; exit 1
+fi
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  echo '{"hosts":{"github.com":[{"login":"kpicon-a11y","active":true,"state":"success"},{"login":"KevinPicon01","active":false,"state":"success"}],"ghe.example.com":[{"login":"otra","active":true,"state":"success"}]}}'
+  exit 0
+fi
 if [ "${*: -1}" = "-" ]; then cat > "$dir/.stdin"; fi
 case "$(cat "$dir/.mode" 2>/dev/null)" in
   post-ok) echo '{"id": 42, "user": {"login": "kevin"}, "commit_id": "abc", "body": "ok", "html_url": "https://github.com/o/r/pull/1#pullrequestreview-42"}' ;;
   post-422) echo '{"message":"Unprocessable Entity","errors":["Pull request review thread line must be part of the diff"]}'; echo 'gh: Unprocessable Entity (HTTP 422)' >&2; exit 1 ;;
+  leak) echo "fallo con token ${GH_TOKEN}" >&2; exit 1 ;;
   list) echo '[{"id": 7, "user": {"login": "ana"}, "commit_id": "c1", "body": "b", "html_url": null}]' ;;
 esac

@@ -20,6 +20,7 @@ import type { HealthReport } from "../bindings/HealthReport";
 import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { Checkpoint } from "../bindings/Checkpoint";
+import type { RepoAccounts } from "../bindings/RepoAccounts";
 import type { ReviewDelta } from "../bindings/ReviewDelta";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
@@ -97,4 +98,10 @@ export const deltaApi = {
   refresh: (snapshotId: string) => invoke<Snapshot>("refresh_pr", { snapshotId }),
   delta: (snapshotId: string) => invoke<ReviewDelta>("review_delta", { snapshotId }),
   markReviewed: (snapshotId: string) => invoke<Checkpoint>("mark_snapshot_reviewed", { snapshotId }),
+};
+
+export const accountApi = {
+  list: (owner: string, repo: string) => invoke<RepoAccounts>("repo_accounts", { owner, repo }),
+  set: (owner: string, repo: string, login: string | null) =>
+    invoke<void>("set_repo_account", { owner, repo, login }),
 };
