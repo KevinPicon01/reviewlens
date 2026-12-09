@@ -72,6 +72,7 @@ async fn main() {
             b.id, b.title, b.category, b.risk, b.fragment_ids
         );
         println!("  intencion: {}", b.intent);
+        println!("  alcance: {:?} ({})", b.scope, b.scope_reason);
         for r in &b.risk_reasons {
             println!("  razon: {r}");
         }

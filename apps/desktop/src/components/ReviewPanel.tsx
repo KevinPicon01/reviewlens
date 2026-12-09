@@ -7,6 +7,8 @@ import type { ReviewEvent } from "../bindings/ReviewEvent";
 import type { ReviewPreview } from "../bindings/ReviewPreview";
 import type { Selection } from "../bindings/Selection";
 import { reviewApi, toAppError } from "../lib/api";
+import { type DraftAction, STATUS_LABEL, draftActions, isActive } from "../lib/drafts";
+import type { CommentPreview } from "../bindings/CommentPreview";
 
 export function anchorLabel(d: { path: string | null; line: number | null; startLine: number | null; side: string }) {
   if (!d.path || d.line === null) return "Comentario general";
@@ -33,6 +35,7 @@ export function DraftsPanel({
   const [body, setBody] = useState("");
   const [error, setError] = useState<AppError | null>(null);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const [publishing, setPublishing] = useState<string | null>(null);
 
   useEffect(() => {
     if (prefill !== null) {
@@ -66,66 +69,140 @@ export function DraftsPanel({
     if (await run(() => reviewApi.createDraft(snapshotId, input))) setBody("");
   };
 
-  const pending = drafts.filter((d) => d.status === "pending");
-  const published = drafts.filter((d) => d.status === "published");
+  const active = drafts.filter((d) => isActive(d.status));
+  const history = drafts.filter((d) => !isActive(d.status));
+  const toApprove = drafts.filter((d) => d.status === "pending");
+  const selectionAnchor = selection
+    ? {
+        path: selection.path,
+        side: selection.side,
+        line: selection.endLine,
+        startLine: selection.startLine < selection.endLine ? selection.startLine : null,
+        body: "",
+      }
+    : null;
+
+  const act = (d: Draft, action: DraftAction) => {
+    switch (action) {
+      case "edit":
+        return setEditing({ id: d.id, body: d.body });
+      case "approve":
+        return run(() => reviewApi.approveDraft(d.id, d.version));
+      case "discard":
+        return run(() => reviewApi.discardDraft(d.id, d.version));
+      case "restore":
+        return run(() => reviewApi.restoreDraft(d.id, d.version));
+      case "delete":
+        return window.confirm("Borrar este borrador de forma permanente?") && run(() => reviewApi.deleteDraft(d.id));
+      case "reanchor":
+        return selectionAnchor && run(() => reviewApi.reanchorDraft(d.id, d.version, selectionAnchor));
+      case "publish":
+        return setPublishing(d.id);
+    }
+  };
+
+  const ACTION_LABEL: Record<DraftAction, string> = {
+    edit: "Editar",
+    approve: "Aprobar",
+    publish: "Publicar ahora",
+    discard: "Descartar",
+    delete: "Borrar",
+    reanchor: "Reanclar a la seleccion",
+    restore: "Restaurar",
+  };
+
+  const card = (d: Draft) => {
+    const status = STATUS_LABEL[d.status];
+    const anchored = Boolean(d.path && d.line !== null);
+    return (
+      <div key={d.id} className="rounded border border-zinc-800 p-2">
+        <p className="mb-1 flex items-baseline gap-2 text-[11px]">
+          <span className="truncate font-mono text-sky-300">{anchorLabel(d)}</span>
+          <span className={`ml-auto shrink-0 ${status.tone}`}>{status.text}</span>
+        </p>
+        {editing?.id === d.id ? (
+          <>
+            <textarea
+              aria-label="Editar borrador"
+              rows={4}
+              value={editing.body}
+              onChange={(e) => setEditing({ id: d.id, body: e.target.value })}
+              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm"
+            />
+            {d.status === "approved" && <p className="text-[11px] text-amber-300">Guardar retira la aprobacion.</p>}
+            <div className="mt-1 flex justify-end gap-2 text-xs">
+              <button type="button" onClick={() => setEditing(null)} className="text-zinc-400 hover:text-zinc-200">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (await run(() => reviewApi.updateDraft(d.id, editing.body, d.version))) setEditing(null);
+                }}
+                className="rounded bg-sky-600 px-2 py-0.5 text-white hover:bg-sky-500"
+              >
+                Guardar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className={`whitespace-pre-wrap break-words ${d.status === "discarded" ? "text-zinc-500 line-through" : ""}`}>
+              {d.body}
+            </p>
+            {publishing === d.id ? (
+              <PublishComment draft={d} onDone={() => { setPublishing(null); onChange(); }} />
+            ) : (
+              <div className="mt-1 flex flex-wrap justify-end gap-x-3 text-xs text-zinc-500">
+                {d.remoteUrl && (
+                  <button type="button" onClick={() => openUrl(d.remoteUrl as string)} className="text-sky-300 hover:underline">
+                    Ver en GitHub
+                  </button>
+                )}
+                {draftActions(d.status, anchored).map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    disabled={a === "reanchor" && !selectionAnchor}
+                    title={a === "reanchor" && !selectionAnchor ? "Selecciona lineas en el diff primero" : undefined}
+                    onClick={() => act(d, a)}
+                    className={`hover:text-zinc-200 disabled:opacity-40 ${a === "approve" ? "text-emerald-300" : ""}`}
+                  >
+                    {ACTION_LABEL[a]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3 text-sm">
-        {pending.length === 0 && (
+        {active.length === 0 && (
           <p className="text-xs text-zinc-500">
             Selecciona lineas en el diff (clic en el numero, Shift+clic para un rango) para anclar un comentario, o
-            escribe uno general.
+            escribe uno general. Aprueba los que quieras incluir en la revision final.
           </p>
         )}
-        {pending.map((d) => (
-          <div key={d.id} className="rounded border border-zinc-800 p-2">
-            <p className="mb-1 font-mono text-[11px] text-sky-300">{anchorLabel(d)}</p>
-            {editing?.id === d.id ? (
-              <>
-                <textarea
-                  aria-label="Editar borrador"
-                  rows={4}
-                  value={editing.body}
-                  onChange={(e) => setEditing({ id: d.id, body: e.target.value })}
-                  className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm"
-                />
-                <div className="mt-1 flex justify-end gap-2 text-xs">
-                  <button type="button" onClick={() => setEditing(null)} className="text-zinc-400 hover:text-zinc-200">
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (await run(() => reviewApi.updateDraft(d.id, editing.body, d.version))) setEditing(null);
-                    }}
-                    className="rounded bg-sky-600 px-2 py-0.5 text-white hover:bg-sky-500"
-                  >
-                    Guardar
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="whitespace-pre-wrap break-words">{d.body}</p>
-                <div className="mt-1 flex justify-end gap-3 text-xs text-zinc-500">
-                  <button type="button" onClick={() => setEditing({ id: d.id, body: d.body })} className="hover:text-zinc-200">
-                    Editar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.confirm("Borrar este borrador?") && run(() => reviewApi.deleteDraft(d.id))}
-                    className="hover:text-red-300"
-                  >
-                    Borrar
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        ))}
-        {published.length > 0 && (
-          <p className="pt-2 text-xs text-zinc-500">{published.length} comentario(s) ya publicados en GitHub.</p>
+        {toApprove.length > 1 && (
+          <button
+            type="button"
+            onClick={() => run(() => Promise.all(toApprove.map((d) => reviewApi.approveDraft(d.id, d.version))))}
+            className="text-xs text-emerald-300 hover:underline"
+          >
+            Aprobar los {toApprove.length} borradores
+          </button>
+        )}
+        {active.map(card)}
+        {history.length > 0 && (
+          <details className="pt-2">
+            <summary className="cursor-pointer text-xs text-zinc-500">Historial ({history.length})</summary>
+            <div className="mt-2 space-y-2">{history.map(card)}</div>
+          </details>
         )}
         {error && (
           <p role="alert" className="text-xs text-red-400">
@@ -158,6 +235,73 @@ export function DraftsPanel({
             Agregar borrador
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Publicacion individual: vista previa exacta y confirmacion explicita. */
+function PublishComment({ draft, onDone }: { draft: Draft; onDone: () => void }) {
+  const [preview, setPreview] = useState<CommentPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<Draft | null>(null);
+
+  useEffect(() => {
+    reviewApi
+      .previewComment(draft.id)
+      .then(setPreview)
+      .catch((e) => setError(toAppError(e).message));
+  }, [draft.id]);
+
+  const publish = async () => {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await reviewApi.publishComment(draft.id, preview.payloadHash));
+    } catch (e) {
+      setError(toAppError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-xs" role="group" aria-label="Publicar ahora">
+      {result ? (
+        <p className={result.status === "published" ? "text-emerald-300" : "text-amber-300"}>
+          {result.status === "published"
+            ? "Comentario publicado en GitHub."
+            : "No se pudo confirmar el envio. Revisa el PR; al reintentar se verificara primero para no duplicarlo."}
+        </p>
+      ) : preview ? (
+        <p>
+          Publicaras como <strong>{preview.identity}</strong> en <strong>{preview.repo}</strong> #{preview.number}, sobre el
+          commit <span className="font-mono">{preview.headSha.slice(0, 7)}</span>, solo este comentario.
+        </p>
+      ) : (
+        !error && <p className="text-zinc-500">Preparando vista previa...</p>
+      )}
+      {error && (
+        <p role="alert" className="text-red-400">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onDone} className="text-zinc-400 hover:text-zinc-200">
+          {result ? "Cerrar" : "Cancelar"}
+        </button>
+        {!result && (
+          <button
+            type="button"
+            onClick={publish}
+            disabled={!preview || busy}
+            className="rounded bg-emerald-600 px-2 py-0.5 text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {busy ? "Publicando..." : "Confirmar y publicar"}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -9,4 +9,12 @@ export type Draft = { id: string, snapshotId: string, path: string | null, side:
 /**
  * Aumenta con cada edicion; protege contra sobrescrituras concurrentes.
  */
-version: number, createdAt: string, updatedAt: string, };
+version: number, createdAt: string, updatedAt: string, 
+/**
+ * Enlace al comentario en GitHub cuando se publico de forma individual.
+ */
+remoteUrl: string | null, 
+/**
+ * Borrador del snapshot anterior del que proviene tras un push.
+ */
+carriedFrom: string | null, };

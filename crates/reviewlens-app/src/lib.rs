@@ -9,6 +9,7 @@ use reviewlens_analysis::chat::{ChatContext, ChatRunner, build_chat_prompt, pars
 use reviewlens_analysis::{BatchLimits, BatchRunner};
 use tokio_util::sync::CancellationToken;
 
+use reviewlens_core::CommentPreview;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, DeltaMode, Draft, DraftInput, DraftStatus,
@@ -16,12 +17,17 @@ use reviewlens_core::{
     PublicationStatus, Reference, RemoteReview, ReviewDelta, ReviewEvent, ReviewPreview, Role,
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
+use reviewlens_core::{CodeSymbol, CodeSymbolKind, SymbolContext};
+use reviewlens_core::{FindingReview, FindingState};
+use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
+use reviewlens_core::{RemoteComment, ThreadList, ThreadState, apply_thread_states, group_threads};
+use reviewlens_core::{StackInfo, StackStatus};
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
 
 mod github;
 mod runner;
-pub use github::GitHub;
+pub use github::{GitHub, InboxSource, StackSource, ThreadSource};
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
 const AGENT_SETTING: &str = "agent";
@@ -455,6 +461,8 @@ impl App {
             version: 1,
             created_at: now.clone(),
             updated_at: now,
+            remote_url: None,
+            carried_from: None,
         };
         self.store.insert_draft(&draft).await?;
         Ok(draft)
@@ -467,21 +475,121 @@ impl App {
         body: &str,
         version: u32,
     ) -> Result<Draft, AppError> {
+        let body = clean_body(body)?;
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| {
+                // Editar retira la aprobacion.
+                if d.status == DraftStatus::Approved {
+                    d.status = DraftStatus::Pending;
+                }
+                d.body = body;
+            },
+        )
+        .await
+    }
+
+    /// Aprueba el borrador para enviarlo (en la revision final o de forma individual).
+    pub async fn approve_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(draft_id, version, &[DraftStatus::Pending], |d| {
+            d.status = DraftStatus::Approved;
+        })
+        .await
+    }
+
+    /// Descarta sin borrar: queda en el historial y puede restaurarse.
+    pub async fn discard_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| d.status = DraftStatus::Discarded,
+        )
+        .await
+    }
+
+    pub async fn restore_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(draft_id, version, &[DraftStatus::Discarded], |d| {
+            d.status = DraftStatus::Pending;
+        })
+        .await
+    }
+
+    /// Cambia el anclaje (validado contra el diff de su snapshot) y retira la aprobacion.
+    pub async fn reanchor_draft(
+        &self,
+        draft_id: &str,
+        version: u32,
+        anchor: DraftInput,
+    ) -> Result<Draft, AppError> {
         let current = self.draft(draft_id).await?;
-        if current.status == DraftStatus::Published {
-            return Err(invalid(
-                "Ese comentario ya se publico; no se puede editar aqui.",
-            ));
+        let snapshot = self.snapshot(&current.snapshot_id).await?;
+        match (&anchor.path, anchor.line) {
+            (Some(path), Some(line)) => reviewlens_review::validate_anchor(
+                &snapshot,
+                path,
+                anchor.side,
+                line,
+                anchor.start_line,
+            )
+            .map_err(|e| invalid(&e))?,
+            (None, None) if anchor.start_line.is_none() => {}
+            _ => return Err(invalid("Anclaje incompleto.")),
         }
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| {
+                d.path = anchor.path;
+                d.side = anchor.side;
+                d.line = anchor.line;
+                d.start_line = anchor.start_line;
+                d.status = DraftStatus::Pending;
+            },
+        )
+        .await
+    }
+
+    /// Aplica `change` si el borrador esta en uno de `allowed` y `version` sigue vigente.
+    async fn transition(
+        &self,
+        draft_id: &str,
+        version: u32,
+        allowed: &[DraftStatus],
+        change: impl FnOnce(&mut Draft),
+    ) -> Result<Draft, AppError> {
+        let current = self.draft(draft_id).await?;
         if current.version != version {
             return Err(conflict());
         }
-        let updated = Draft {
-            body: clean_body(body)?,
-            version: version + 1,
-            updated_at: now_rfc3339(),
-            ..current
-        };
+        if !allowed.contains(&current.status) {
+            return Err(invalid(match current.status {
+                DraftStatus::Published => "Ese comentario ya se publico; no se puede cambiar aqui.",
+                DraftStatus::Unconfirmed => {
+                    "No se confirmo si ese comentario se publico. Publicalo de nuevo para verificarlo en GitHub."
+                }
+                _ => "Ese borrador no admite esta accion en su estado actual.",
+            }));
+        }
+        let mut updated = current;
+        change(&mut updated);
+        updated.version = version + 1;
+        updated.updated_at = now_rfc3339();
         if self.store.replace_draft(&updated, version).await? {
             Ok(updated)
         } else {
@@ -489,10 +597,187 @@ impl App {
         }
     }
 
+    /// Traslada los borradores vigentes al snapshot nuevo del mismo PR. Los que siguen
+    /// sobre el mismo contenido quedan como borrador (sin aprobacion); los demas, obsoletos.
+    /// El original queda en el snapshot anterior como historial.
+    pub async fn carry_drafts(&self, from_id: &str, to_id: &str) -> Result<usize, AppError> {
+        if from_id == to_id {
+            return Ok(0);
+        }
+        let from = self.snapshot(from_id).await?;
+        let to = self.snapshot(to_id).await?;
+        if from.pr != to.pr {
+            return Err(invalid("Los snapshots son de PRs distintos."));
+        }
+        let existing: Vec<String> = self
+            .store
+            .list_drafts(to_id)
+            .await?
+            .into_iter()
+            .filter_map(|d| d.carried_from)
+            .collect();
+        let mut carried = 0;
+        for draft in self.store.list_drafts(from_id).await? {
+            if !matches!(draft.status, DraftStatus::Pending | DraftStatus::Approved)
+                || existing.contains(&draft.id)
+            {
+                continue;
+            }
+            let status = match (&draft.path, draft.line) {
+                (Some(path), Some(line)) => {
+                    let before = reviewlens_review::anchor_text(
+                        &from,
+                        path,
+                        draft.side,
+                        line,
+                        draft.start_line,
+                    );
+                    let after = reviewlens_review::anchor_text(
+                        &to,
+                        path,
+                        draft.side,
+                        line,
+                        draft.start_line,
+                    );
+                    if before.is_some() && before == after {
+                        DraftStatus::Pending
+                    } else {
+                        DraftStatus::Obsolete
+                    }
+                }
+                _ => DraftStatus::Pending,
+            };
+            let now = now_rfc3339();
+            let copy = Draft {
+                id: uuid::Uuid::new_v4().to_string(),
+                snapshot_id: to_id.to_string(),
+                status,
+                version: 1,
+                updated_at: now,
+                remote_url: None,
+                carried_from: Some(draft.id.clone()),
+                ..draft
+            };
+            self.store.insert_draft(&copy).await?;
+            carried += 1;
+        }
+        Ok(carried)
+    }
+
+    /// Vista previa exacta de un comentario individual.
+    pub async fn preview_comment<G: GitHub>(
+        &self,
+        github: &G,
+        draft_id: &str,
+    ) -> Result<CommentPreview, AppError> {
+        let (draft, snapshot, payload) = self.comment_payload(draft_id).await?;
+        Ok(CommentPreview {
+            draft_id: draft.id,
+            repo: snapshot.pr.full_name(),
+            number: snapshot.pr.number,
+            head_sha: snapshot.meta.head_sha.clone(),
+            identity: github.account().await?,
+            payload: payload.json,
+            payload_hash: payload.hash,
+        })
+    }
+
+    async fn comment_payload(
+        &self,
+        draft_id: &str,
+    ) -> Result<(Draft, Snapshot, reviewlens_review::Payload), AppError> {
+        let draft = self.draft(draft_id).await?;
+        if !matches!(
+            draft.status,
+            DraftStatus::Pending | DraftStatus::Approved | DraftStatus::Unconfirmed
+        ) {
+            return Err(invalid(
+                "Ese borrador no se puede publicar en su estado actual.",
+            ));
+        }
+        let snapshot = self.snapshot(&draft.snapshot_id).await?;
+        let payload =
+            reviewlens_review::build_comment_payload(&snapshot, &draft).map_err(|e| invalid(&e))?;
+        Ok((draft, snapshot, payload))
+    }
+
+    /// Publica ahora un comentario confirmado. Nunca reintenta solo: un envio ambiguo
+    /// queda sin confirmar y se reconcilia con GitHub antes de volver a enviarlo.
+    pub async fn publish_comment<G: GitHub + ThreadSource>(
+        &self,
+        github: &G,
+        draft_id: &str,
+        confirmed_hash: &str,
+    ) -> Result<Draft, AppError> {
+        let (draft, snapshot, payload) = self.comment_payload(draft_id).await?;
+        if payload.hash != confirmed_hash {
+            return Err(invalid(
+                "El comentario cambio desde la vista previa. Revisalo de nuevo antes de publicar.",
+            ));
+        }
+        let remote_head = github.head_sha(&snapshot.pr).await?;
+        if remote_head != snapshot.meta.head_sha {
+            return Err(invalid(&format!(
+                "El PR cambio (nuevo commit {}). Actualizalo antes de publicar.",
+                short(&remote_head)
+            )));
+        }
+        let identity = github.account().await?;
+        if draft.status == DraftStatus::Unconfirmed
+            && let Some(found) = find_remote_comment(github, &snapshot.pr, &identity, &draft).await
+        {
+            return self
+                .mark_comment(draft, DraftStatus::Published, found.html_url)
+                .await;
+        }
+        match github.post_comment(&snapshot.pr, &payload.json).await {
+            Ok(created) => {
+                self.mark_comment(draft, DraftStatus::Published, created.html_url)
+                    .await
+            }
+            Err(e) if e.code == ErrorCode::Timeout => {
+                match find_remote_comment(github, &snapshot.pr, &identity, &draft).await {
+                    Some(found) => {
+                        self.mark_comment(draft, DraftStatus::Published, found.html_url)
+                            .await
+                    }
+                    None => {
+                        self.mark_comment(draft, DraftStatus::Unconfirmed, None)
+                            .await
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn mark_comment(
+        &self,
+        draft: Draft,
+        status: DraftStatus,
+        remote_url: Option<String>,
+    ) -> Result<Draft, AppError> {
+        let version = draft.version;
+        let done = Draft {
+            status,
+            remote_url,
+            version: version + 1,
+            updated_at: now_rfc3339(),
+            ..draft
+        };
+        self.store.replace_draft(&done, version).await?;
+        Ok(done)
+    }
+
     pub async fn delete_draft(&self, draft_id: &str) -> Result<(), AppError> {
         let current = self.draft(draft_id).await?;
-        if current.status == DraftStatus::Published {
-            return Err(invalid("Ese comentario ya se publico; borralo en GitHub."));
+        if matches!(
+            current.status,
+            DraftStatus::Published | DraftStatus::Unconfirmed
+        ) {
+            return Err(invalid(
+                "Ese comentario pudo publicarse; revisalo en GitHub.",
+            ));
         }
         self.store.delete_draft(draft_id).await?;
         Ok(())
@@ -500,6 +785,10 @@ impl App {
 
     pub async fn list_drafts(&self, snapshot_id: &str) -> Result<Vec<Draft>, AppError> {
         self.store.list_drafts(snapshot_id).await
+    }
+
+    pub async fn draft_snapshot_id(&self, draft_id: &str) -> Result<String, AppError> {
+        Ok(self.draft(draft_id).await?.snapshot_id)
     }
 
     async fn draft(&self, draft_id: &str) -> Result<Draft, AppError> {
@@ -532,6 +821,56 @@ impl App {
             .await
     }
 
+    /// Estado humano de un hallazgo del analisis actual (el agente nunca lo cambia).
+    pub async fn set_finding_state(
+        &self,
+        snapshot_id: &str,
+        finding_id: &str,
+        state: FindingState,
+    ) -> Result<(), AppError> {
+        if !self.finding_ids(snapshot_id).await?.contains(finding_id) {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "El hallazgo no existe en el analisis actual.",
+            ));
+        }
+        self.store
+            .set_finding_state(snapshot_id, finding_id, state, &now_rfc3339())
+            .await
+    }
+
+    /// Estados de hallazgos que siguen en el analisis actual; los de ids que ya no existen
+    /// (por reanalizar) se ignoran.
+    pub async fn finding_states(&self, snapshot_id: &str) -> Result<Vec<FindingReview>, AppError> {
+        let ids = self.finding_ids(snapshot_id).await?;
+        Ok(self
+            .store
+            .finding_states(snapshot_id)
+            .await?
+            .into_iter()
+            .filter(|r| ids.contains(&r.finding_id))
+            .collect())
+    }
+
+    async fn finding_ids(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<std::collections::HashSet<String>, AppError> {
+        Ok(self
+            .store
+            .get_analysis(snapshot_id)
+            .await?
+            .map(|a| {
+                a.blocks
+                    .into_iter()
+                    .flat_map(|b| b.findings)
+                    .map(|f| f.id)
+                    .filter(|id| !id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     pub async fn block_states(&self, snapshot_id: &str) -> Result<Vec<BlockReview>, AppError> {
         self.store.block_states(snapshot_id).await
     }
@@ -547,7 +886,7 @@ impl App {
             .list_drafts(&snapshot.id)
             .await?
             .into_iter()
-            .filter(|d| d.status == DraftStatus::Pending)
+            .filter(|d| d.status == DraftStatus::Approved)
             .collect();
         let payload = reviewlens_review::build_payload(snapshot, event, body, &drafts)
             .map_err(|e| invalid(&e))?;
@@ -583,6 +922,18 @@ impl App {
             if pending > 0 {
                 warnings.push(format!("{pending} bloque(s) sin marcar como revisado(s)."));
             }
+        }
+        let unapproved = self
+            .store
+            .list_drafts(snapshot_id)
+            .await?
+            .iter()
+            .filter(|d| d.status == DraftStatus::Pending)
+            .count();
+        if unapproved > 0 {
+            warnings.push(format!(
+                "{unapproved} borrador(es) sin aprobar no se incluyen en esta revision."
+            ));
         }
         if identity.eq_ignore_ascii_case(&snapshot.meta.author) && event != ReviewEvent::Comment {
             warnings.push("GitHub no permite aprobar ni pedir cambios en tu propio PR.".into());
@@ -729,6 +1080,387 @@ impl App {
         }
         self.store.save_publication(&publication).await?;
         Ok(publication)
+    }
+
+    /// Relacion con otro PR abierto cuya rama head es la base de este. Nunca falla: si no
+    /// se puede comprobar, el estado es Desconocido con el motivo.
+    pub async fn stack<S: StackSource>(&self, source: &S, snapshot_id: &str) -> StackInfo {
+        let snapshot = match self.snapshot(snapshot_id).await {
+            Ok(s) => s,
+            Err(e) => {
+                return StackInfo {
+                    status: StackStatus::Unknown,
+                    base_ref: String::new(),
+                    base_sha: String::new(),
+                    parent: None,
+                    sha_matches: false,
+                    note: Some(e.message),
+                };
+            }
+        };
+        let mut info = StackInfo {
+            status: StackStatus::Unknown,
+            base_ref: snapshot.meta.base_ref_name.clone(),
+            base_sha: snapshot.meta.base_sha.clone(),
+            parent: None,
+            sha_matches: false,
+            note: None,
+        };
+        match source
+            .prs_with_head(&snapshot.pr, &snapshot.meta.base_ref_name)
+            .await
+        {
+            Err(e) => {
+                info.note = Some(format!(
+                    "No se pudo comprobar si depende de otro PR: {}",
+                    e.message
+                ))
+            }
+            Ok(found) if found.is_empty() => info.status = StackStatus::Independent,
+            Ok(found) if found.len() > 1 => {
+                let list: Vec<String> = found.iter().map(|p| format!("#{}", p.number)).collect();
+                info.note = Some(format!(
+                    "Varios PRs abiertos usan la rama {} ({}); no se puede saber de cual depende.",
+                    info.base_ref,
+                    list.join(", ")
+                ));
+            }
+            Ok(mut found) => {
+                let parent = found.remove(0);
+                info.status = StackStatus::Dependent;
+                info.sha_matches = parent.head_sha == info.base_sha;
+                if !info.sha_matches {
+                    info.note = Some(format!(
+                        "El PR #{} esta en {} y la base de esta revision es {}: el padre recibio commits o la base esta desactualizada.",
+                        parent.number,
+                        short(&parent.head_sha),
+                        short(&info.base_sha)
+                    ));
+                }
+                info.parent = Some(parent);
+            }
+        }
+        info
+    }
+
+    /// Conversaciones existentes del PR en GitHub, agrupadas en hilos.
+    pub async fn threads<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+    ) -> Result<ThreadList, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let threads = group_threads(source.list_review_comments(&snapshot.pr).await?);
+        // Sin estado de resolucion la conversacion sigue siendo util: se muestra con aviso.
+        match source.thread_states(&snapshot.pr).await {
+            Ok(states) => Ok(ThreadList {
+                threads: apply_thread_states(threads, &states),
+                warning: None,
+            }),
+            Err(e) => Ok(ThreadList {
+                threads,
+                warning: Some(format!(
+                    "No se pudo leer si los hilos estan resueltos: {}",
+                    e.message
+                )),
+            }),
+        }
+    }
+
+    /// Resuelve o reabre un hilo segun su estado actual en GitHub, no el de la interfaz.
+    /// La interfaz confirma identidad y accion antes de llamar.
+    pub async fn set_thread_resolved<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+        root_id: u64,
+        resolved: bool,
+    ) -> Result<ThreadState, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let states = source.thread_states(&snapshot.pr).await?;
+        let mut state = states
+            .into_iter()
+            .find(|s| s.root_id == root_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    "El hilo ya no existe en GitHub. Recarga las conversaciones.",
+                )
+            })?;
+        if state.resolved == resolved {
+            return Ok(state);
+        }
+        let allowed = if resolved {
+            state.can_resolve
+        } else {
+            state.can_unresolve
+        };
+        if !allowed {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                if resolved {
+                    "Tu cuenta no tiene permiso para resolver este hilo."
+                } else {
+                    "Tu cuenta no tiene permiso para reabrir este hilo."
+                },
+            ));
+        }
+        state.resolved = source.set_thread_resolved(&state.node_id, resolved).await?;
+        Ok(state)
+    }
+
+    /// Responde un hilo. La interfaz confirma identidad y texto antes de llamar.
+    pub async fn reply_thread<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<RemoteComment, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let body = clean_body(body)?;
+        source.reply_comment(&snapshot.pr, comment_id, &body).await
+    }
+
+    /// Consulta la bandeja en todas las cuentas de gh y guarda el resultado para usarlo
+    /// sin red. Un fallo parcial no descarta lo demas: queda como aviso.
+    pub async fn sync_inbox<S: InboxSource>(
+        &self,
+        source: &S,
+        now: &str,
+    ) -> Result<Inbox, AppError> {
+        let accounts = source.accounts().await?;
+        let mut found: Vec<CachedEntry> = Vec::new();
+        let mut warnings = Vec::new();
+        for account in &accounts {
+            for scope in InboxScope::ALL {
+                let items = match source.search(account, scope).await {
+                    Ok(items) => items,
+                    Err(e) => {
+                        warnings.push(format!(
+                            "No se pudo consultar {} con la cuenta {}: {}",
+                            scope.label(),
+                            account.login,
+                            e.message
+                        ));
+                        continue;
+                    }
+                };
+                if items.len() >= INBOX_SEARCH_LIMIT {
+                    warnings.push(format!(
+                        "La consulta {} de {} devolvio {INBOX_SEARCH_LIMIT} PRs: puede haber mas.",
+                        scope.label(),
+                        account.login
+                    ));
+                }
+                for item in items {
+                    let existing = found.iter_mut().find(|e| {
+                        e.item.number == item.number
+                            && e.item.owner.eq_ignore_ascii_case(&item.owner)
+                            && e.item.repo.eq_ignore_ascii_case(&item.repo)
+                    });
+                    match existing {
+                        Some(entry) => {
+                            if !entry.reasons.contains(&scope) {
+                                entry.reasons.push(scope);
+                            }
+                        }
+                        None => found.push(CachedEntry {
+                            item,
+                            reasons: vec![scope],
+                            account: account.login.clone(),
+                        }),
+                    }
+                }
+            }
+        }
+        for entry in &mut found {
+            entry
+                .reasons
+                .sort_by_key(|r| InboxScope::ALL.iter().position(|a| a == r));
+        }
+        found.sort_by(|a, b| b.item.updated_at.cmp(&a.item.updated_at));
+        let cache = CachedInbox {
+            entries: found,
+            synced_at: Some(now.to_string()),
+            warnings,
+        };
+        let json = serde_json::to_string(&cache)
+            .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?;
+        self.store.set_setting(INBOX_SETTING, &json).await?;
+        self.inbox().await
+    }
+
+    pub async fn sync_inbox_now<S: InboxSource>(&self, source: &S) -> Result<Inbox, AppError> {
+        self.sync_inbox(source, &now_rfc3339()).await
+    }
+
+    /// Ultima bandeja sincronizada, con el estado local recalculado. No usa la red.
+    pub async fn inbox(&self) -> Result<Inbox, AppError> {
+        let cache: CachedInbox = match self.store.get_setting(INBOX_SETTING).await? {
+            Some(json) => serde_json::from_str(&json).unwrap_or_default(),
+            None => CachedInbox::default(),
+        };
+        let recent = self.store.list_recent(u32::MAX).await?;
+        let mut entries = Vec::with_capacity(cache.entries.len());
+        for cached in cache.entries {
+            let item = cached.item;
+            let snapshot = recent.iter().find(|s| {
+                s.number == item.number
+                    && s.owner.eq_ignore_ascii_case(&item.owner)
+                    && s.repo.eq_ignore_ascii_case(&item.repo)
+            });
+            let local_state = match snapshot {
+                None => LocalReviewState::New,
+                Some(_) => {
+                    let pr = PrRef {
+                        owner: item.owner.clone(),
+                        repo: item.repo.clone(),
+                        number: item.number,
+                    };
+                    match self.store.latest_checkpoint(&pr).await? {
+                        None => LocalReviewState::InProgress,
+                        Some(cp) if is_after(&item.updated_at, &cp.reviewed_at) => {
+                            LocalReviewState::UpdatedSinceReview
+                        }
+                        Some(_) => LocalReviewState::Reviewed,
+                    }
+                }
+            };
+            entries.push(InboxEntry {
+                snapshot_id: snapshot.map(|s| s.id.clone()),
+                item,
+                reasons: cached.reasons,
+                account: cached.account,
+                local_state,
+            });
+        }
+        Ok(Inbox {
+            entries,
+            synced_at: cache.synced_at,
+            warnings: cache.warnings,
+        })
+    }
+
+    /// Cuenta de gh elegida para un repositorio (None: la activa de gh).
+    pub async fn repo_account(&self, owner: &str, repo: &str) -> Result<Option<String>, AppError> {
+        Ok(self
+            .store
+            .get_setting(&account_key(owner, repo))
+            .await?
+            .filter(|v| !v.is_empty()))
+    }
+
+    pub async fn set_repo_account(
+        &self,
+        owner: &str,
+        repo: &str,
+        login: Option<&str>,
+    ) -> Result<(), AppError> {
+        if let Some(login) = login {
+            reviewlens_github::validate_login(login)?;
+        }
+        self.store
+            .set_setting(&account_key(owner, repo), login.unwrap_or_default())
+            .await
+    }
+
+    /// Cliente gh para un repositorio, con su cuenta elegida si la hay.
+    pub async fn gh_for(&self, owner: &str, repo: &str) -> Result<reviewlens_github::Gh, AppError> {
+        let gh = reviewlens_github::Gh::locate()?;
+        match self.repo_account(owner, repo).await? {
+            Some(login) => gh.with_account(&login),
+            None => Ok(gh),
+        }
+    }
+
+    pub async fn retention_days(&self) -> Result<u32, AppError> {
+        Ok(self
+            .store
+            .get_setting(RETENTION_SETTING)
+            .await?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(DEFAULT_RETENTION_DAYS))
+    }
+
+    /// Dias que se conservan las refs de PRs cerrados: de 1 a 365.
+    pub async fn set_retention_days(&self, days: u32) -> Result<(), AppError> {
+        if !(1..=365).contains(&days) {
+            return Err(invalid("La retencion debe estar entre 1 y 365 dias."));
+        }
+        self.store
+            .set_setting(RETENTION_SETTING, &days.to_string())
+            .await
+    }
+
+    /// Mantenimiento al iniciar, sin bloquear la interfaz. Los errores no detienen la app.
+    pub async fn startup_maintenance(&self) {
+        let days = self
+            .retention_days()
+            .await
+            .unwrap_or(DEFAULT_RETENTION_DAYS);
+        match self.cleanup_refs(&now_rfc3339(), days).await {
+            Ok(0) => {}
+            Ok(n) => log::info!("limpieza de refs: {n} PR(s) liberados"),
+            Err(e) => log::warn!("limpieza de refs fallo: {:?}", e.code),
+        }
+    }
+
+    /// Libera refs propias que ya no sirven: PRs cerrados o integrados hace mas de
+    /// `retention_days` (segun su ultimo snapshot) y PRs sin snapshots (huerfanas).
+    /// Nunca toca ramas ni tags del usuario. Devuelve cuantos PRs se limpiaron.
+    pub async fn cleanup_refs(&self, now: &str, retention_days: u32) -> Result<usize, AppError> {
+        use time::OffsetDateTime;
+        use time::format_description::well_known::Rfc3339;
+        let now =
+            OffsetDateTime::parse(now, &Rfc3339).map_err(|_| invalid("Fecha actual invalida."))?;
+        let cutoff = now - time::Duration::days(i64::from(retention_days));
+        let latest = self.store.list_recent(u32::MAX).await?;
+        let mut cleaned = 0;
+        for (owner, repo, path) in self.store.linked_repos().await? {
+            let git = match GitRepo::open(Path::new(&path)).await {
+                Ok(git) => git,
+                Err(e) => {
+                    log::warn!("limpieza de refs: se omite {owner}/{repo}: {:?}", e.code);
+                    continue;
+                }
+            };
+            let numbers = match git.own_pr_numbers().await {
+                Ok(numbers) => numbers,
+                Err(e) => {
+                    log::warn!(
+                        "limpieza de refs: no se listaron refs de {owner}/{repo}: {:?}",
+                        e.code
+                    );
+                    continue;
+                }
+            };
+            for number in numbers {
+                let summary = latest.iter().find(|s| {
+                    s.number == number
+                        && s.owner.eq_ignore_ascii_case(&owner)
+                        && s.repo.eq_ignore_ascii_case(&repo)
+                });
+                let expired = match summary {
+                    None => true,
+                    Some(s) => {
+                        matches!(s.state.as_str(), "CLOSED" | "MERGED")
+                            && OffsetDateTime::parse(&s.imported_at, &Rfc3339)
+                                .is_ok_and(|at| at < cutoff)
+                    }
+                };
+                if expired {
+                    match git.delete_pr_refs(number).await {
+                        Ok(_) => cleaned += 1,
+                        Err(e) => log::warn!(
+                            "limpieza de refs: fallo en {owner}/{repo}#{number}: {:?}",
+                            e.code
+                        ),
+                    }
+                }
+            }
+        }
+        Ok(cleaned)
     }
 
     /// Al iniciar: un intento que quedo Pendiente no se sabe si llego a GitHub.
@@ -1001,6 +1733,67 @@ impl App {
         repo.code_context(sha, path, start, end).await
     }
 
+    /// Metodo o clase que contiene `line` en un lado del archivo, leido por SHA.
+    pub async fn symbol_context(
+        &self,
+        snapshot_id: &str,
+        file_index: u32,
+        side: Side,
+        line: u32,
+        kind: Option<CodeSymbolKind>,
+    ) -> Result<SymbolContext, AppError> {
+        let empty = SymbolContext {
+            symbol: None,
+            context: None,
+        };
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let file = usize::try_from(file_index)
+            .ok()
+            .and_then(|i| snapshot.files.get(i))
+            .ok_or_else(|| invalid("El archivo no pertenece a esta revision."))?;
+        let Some((sha, path)) = context_target(&snapshot, file, side) else {
+            return Ok(empty);
+        };
+        let Some(lang) = reviewlens_symbols::Lang::from_path(path) else {
+            return Ok(empty);
+        };
+        let repo = self.require_repo(&snapshot).await?;
+        if !repo.has_commit(sha).await? {
+            return Err(invalid(DOWNLOAD_HINT));
+        }
+        let bytes = repo.read_blob(sha, path).await?;
+        let Ok(source) = std::str::from_utf8(&bytes) else {
+            return Ok(empty);
+        };
+        use reviewlens_symbols::SymbolKind as K;
+        let want = kind.map(|k| match k {
+            CodeSymbolKind::Method => K::Method,
+            CodeSymbolKind::Class => K::Class,
+            CodeSymbolKind::Module => K::Module,
+        });
+        let Some(found) = reviewlens_symbols::enclosing(lang, source, line, want) else {
+            return Ok(empty);
+        };
+        let symbol = CodeSymbol {
+            kind: match found.kind {
+                K::Method => CodeSymbolKind::Method,
+                K::Class => CodeSymbolKind::Class,
+                K::Module => CodeSymbolKind::Module,
+            },
+            name: found.name,
+            start_line: found.start_line,
+            end_line: found.end_line,
+        };
+        let end = symbol
+            .end_line
+            .min(symbol.start_line.saturating_add(MAX_CONTEXT_LINES - 1));
+        let context = repo.code_context(sha, path, symbol.start_line, end).await?;
+        Ok(SymbolContext {
+            symbol: Some(symbol),
+            context: Some(context),
+        })
+    }
+
     async fn linked_repo(&self, snapshot: &Snapshot) -> Result<Option<GitRepo>, AppError> {
         let Some(path) = self
             .store
@@ -1019,6 +1812,48 @@ impl App {
         })
     }
 }
+
+const INBOX_SETTING: &str = "inbox_cache";
+const INBOX_SEARCH_LIMIT: usize = 100;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CachedInbox {
+    entries: Vec<CachedEntry>,
+    synced_at: Option<String>,
+    warnings: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedEntry {
+    item: reviewlens_core::InboxItem,
+    reasons: Vec<InboxScope>,
+    account: String,
+}
+
+/// `a` es posterior a `b` (RFC 3339). Si alguna fecha es ilegible, compara el texto.
+fn is_after(a: &str, b: &str) -> bool {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    match (
+        OffsetDateTime::parse(a, &Rfc3339),
+        OffsetDateTime::parse(b, &Rfc3339),
+    ) {
+        (Ok(a), Ok(b)) => a > b,
+        _ => a > b,
+    }
+}
+
+fn account_key(owner: &str, repo: &str) -> String {
+    format!(
+        "gh_account:{}/{}",
+        owner.to_lowercase(),
+        repo.to_lowercase()
+    )
+}
+
+/// Dias que se conservan las refs de un PR cerrado o integrado.
+const DEFAULT_RETENTION_DAYS: u32 = 30;
+const RETENTION_SETTING: &str = "refs_retention_days";
 
 const DOWNLOAD_HINT: &str =
     "Descarga los commits del PR en tu repositorio local para ver este contexto.";
@@ -1063,6 +1898,23 @@ fn conflict() -> AppError {
 
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
+}
+
+/// Comentario ya publicado por `identity` con el mismo anclaje y texto, si existe.
+async fn find_remote_comment<G: ThreadSource>(
+    github: &G,
+    pr: &PrRef,
+    identity: &str,
+    draft: &Draft,
+) -> Option<RemoteComment> {
+    let comments = github.list_review_comments(pr).await.ok()?;
+    comments.into_iter().find(|c| {
+        c.in_reply_to.is_none()
+            && c.author.eq_ignore_ascii_case(identity)
+            && Some(&c.path) == draft.path.as_ref()
+            && c.line == draft.line
+            && c.body.trim() == draft.body.trim()
+    })
 }
 
 /// Busca en GitHub una review con el mismo autor, commit y cuerpo.

@@ -30,3 +30,5 @@ reviewlens-app = { version = "0.1.0", path = "../../../crates/reviewlens-app" }
 reviewlens-storage = { version = "0.1.0", path = "../../../crates/reviewlens-storage" }
 tauri-plugin-dialog = "2.9.0"
 tokio-util = "0.7.20"
+tauri-plugin-log = "2"
+log = "0.4"

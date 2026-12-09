@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
 import type { Draft } from "../bindings/Draft";
 import type { AppError } from "../bindings/AppError";
@@ -14,7 +14,12 @@ import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
+import { ThreadsPanel } from "./ThreadsPanel";
+import { StackBadge } from "./StackBadge";
+import { type CodeTarget, CodeViewer } from "./CodeViewer";
+import { loadState, saveState } from "../lib/workspaceState";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
@@ -54,17 +59,41 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const file = files[selected];
   const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
 
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [aside, setAside] = useState<"chat" | "drafts" | "threads">("chat");
+  const mainRef = useRef<HTMLElement>(null);
+  // Snapshot cuyo estado ya se restauro; hasta entonces no se guarda nada encima.
+  const restoredFor = useRef<string | null>(null);
+
   useEffect(() => {
+    const saved = loadState(localStorage, snapshot.id);
+    restoredFor.current = null;
     setAnalysis(null);
     setSelectedBlock(-1);
+    if (saved) {
+      setTab(saved.tab);
+      setAside(saved.aside);
+      setSelection(saved.selection);
+      const index = files.findIndex((f) => displayPath(f) === saved.filePath);
+      if (index >= 0) setSelected(index);
+    }
     analysisApi
       .get(snapshot.id)
-      .then(setAnalysis)
-      .catch(() => setAnalysis(null));
-  }, [snapshot.id]);
-
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [aside, setAside] = useState<"chat" | "drafts">("chat");
+      .then((loaded) => {
+        setAnalysis(loaded);
+        const index = loaded && saved?.blockId ? loaded.blocks.findIndex((b) => b.id === saved.blockId) : -1;
+        if (index >= 0) setSelectedBlock(index);
+      })
+      .catch(() => setAnalysis(null))
+      .finally(() => {
+        restoredFor.current = snapshot.id;
+        requestAnimationFrame(() => {
+          if (saved && mainRef.current) mainRef.current.scrollTop = saved.scrollTop;
+        });
+      });
+  }, [snapshot.id, files]);
+  const [account, setAccount] = useState<string | null>(null);
+  const [code, setCode] = useState<CodeTarget | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [prefill, setPrefill] = useState<string | null>(null);
@@ -82,6 +111,36 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   }, [snapshot.id]);
 
   useEffect(loadReview, [loadReview]);
+
+  const persist = useCallback(() => {
+    if (restoredFor.current !== snapshot.id) return;
+    saveState(localStorage, snapshot.id, {
+      tab,
+      filePath: file ? displayPath(file) : null,
+      blockId: block?.id ?? null,
+      aside,
+      scrollTop: mainRef.current?.scrollTop ?? 0,
+      selection,
+      savedAt: Date.now(),
+    });
+  }, [snapshot.id, tab, file, block, aside, selection]);
+
+  useEffect(persist, [persist]);
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, 300);
+    };
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      main.removeEventListener("scroll", onScroll);
+    };
+  }, [persist]);
 
   const toggleReviewed = async (blockId: string) => {
     const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
@@ -107,7 +166,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       setRefreshing(false);
     }
   };
-  const pendingDrafts = drafts.filter((d) => d.status === "pending").length;
+  const pendingDrafts = drafts.filter((d) => d.status === "pending" || d.status === "approved" || d.status === "obsolete").length;
 
   const selectLine = (path: string, side: Side, line: number, extend: boolean) => {
     setSelection((current) => {
@@ -189,10 +248,40 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
             {meta.isDraft && " · Draft"} &middot; {meta.state.toLowerCase()}
           </p>
         </div>
+        <StackBadge snapshotId={snapshot.id} />
+        <AccountPicker owner={pr.owner} repo={pr.repo} onAccount={setAccount} />
         <span className="text-xs">
           <span className="text-emerald-400">+{totals.add}</span>{" "}
           <span className="text-red-400">-{totals.del}</span>
         </span>
+        {selection && status?.objectsAvailable && (
+          <span className="flex items-center gap-1 text-xs" role="group" aria-label="Abrir codigo de la seleccion">
+            {(["method", "class", null] as const).map((kind) => (
+              <button
+                key={kind ?? "file"}
+                type="button"
+                onClick={() => {
+                  const index = files.findIndex(
+                    (f) => (selection.side === "LEFT" ? f.oldPath : f.newPath) === selection.path,
+                  );
+                  if (index >= 0)
+                    setCode({
+                      snapshotId: snapshot.id,
+                      fileIndex: index,
+                      path: selection.path,
+                      side: selection.side,
+                      line: selection.startLine,
+                      kind,
+                    });
+                }}
+                className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800"
+                title="Codigo real del commit, sin enviarlo al agente"
+              >
+                {kind === "method" ? "Metodo" : kind === "class" ? "Clase" : "Archivo"}
+              </button>
+            ))}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setMode((m) => (m === "split" ? "unified" : "split"))}
@@ -322,7 +411,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           </div>
         </nav>
 
-        <main className="min-w-0 flex-1 overflow-auto">
+        <main ref={mainRef} className="min-w-0 flex-1 overflow-auto">
           {tab === "delta" ? (
             <DeltaPanel
               key={snapshot.id}
@@ -373,7 +462,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
 
         <aside aria-label="Asistente y comentarios" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
           <div role="tablist" className="flex border-b border-zinc-800 text-xs">
-            {(["chat", "drafts"] as const).map((t) => (
+            {(["chat", "drafts", "threads"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -382,7 +471,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                 onClick={() => setAside(t)}
                 className={`flex-1 px-3 py-2 ${aside === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
               >
-                {t === "chat" ? "Chat" : `Comentarios (${pendingDrafts})`}
+                {t === "chat" ? "Chat" : t === "drafts" ? `Borradores (${pendingDrafts})` : "Conversaciones"}
               </button>
             ))}
           </div>
@@ -410,8 +499,10 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               onPrefillUsed={() => setPrefill(null)}
             />
           </div>
+          {aside === "threads" && <ThreadsPanel snapshotId={snapshot.id} account={account} onGoTo={goTo} />}
         </aside>
       </div>
+      {code && <CodeViewer target={code} onClose={() => setCode(null)} />}
       {reviewing && (
         <ReviewDialog snapshotId={snapshot.id} onClose={() => setReviewing(false)} onPublished={loadReview} />
       )}

@@ -162,3 +162,46 @@ async fn code_context_explains_missing_repo_or_objects() {
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert!(err.message.contains("Descarga"), "{}", err.message);
 }
+
+// Contrato E5 simbolos, caso 6.
+#[tokio::test]
+async fn symbol_context_reads_the_side_by_sha() {
+    use reviewlens_core::CodeSymbolKind;
+    let f = fixture();
+    let (_d, app) = app().await;
+    linked(&f, &app).await;
+    let saved = app.register_snapshot(snapshot(&f)).await.unwrap();
+    app.fetch_objects(&saved.id).await.unwrap();
+
+    let right = app
+        .symbol_context(&saved.id, 0, Side::Right, 3, Some(CodeSymbolKind::Method))
+        .await
+        .unwrap();
+    let symbol = right.symbol.unwrap();
+    assert_eq!(
+        (symbol.name.as_str(), symbol.start_line, symbol.end_line),
+        ("name", 2, 4)
+    );
+    let context = right.context.unwrap();
+    assert_eq!(context.lines.len(), 3);
+    assert_eq!(context.lines[1].content, "    'b'");
+
+    let left = app
+        .symbol_context(&saved.id, 0, Side::Left, 3, Some(CodeSymbolKind::Method))
+        .await
+        .unwrap();
+    assert_eq!(left.context.unwrap().lines[1].content, "    'a'");
+
+    let class = app
+        .symbol_context(&saved.id, 0, Side::Right, 3, Some(CodeSymbolKind::Class))
+        .await
+        .unwrap();
+    assert_eq!(class.symbol.unwrap().end_line, 5);
+
+    // Linea fuera de todo metodo: sin simbolo ni contexto, sin error.
+    let none = app
+        .symbol_context(&saved.id, 2, Side::Right, 1, Some(CodeSymbolKind::Method))
+        .await
+        .unwrap();
+    assert!(none.symbol.is_none() && none.context.is_none());
+}

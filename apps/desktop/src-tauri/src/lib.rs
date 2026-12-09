@@ -8,12 +8,18 @@ use std::sync::Mutex;
 use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
+use reviewlens_core::CommentPreview;
+use reviewlens_core::Inbox;
+use reviewlens_core::StackInfo;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
-    Publication, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
+    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
     SnapshotSummary, WorkspaceStatus,
 };
+use reviewlens_core::{CodeSymbolKind, SymbolContext};
+use reviewlens_core::{FindingReview, FindingState};
+use reviewlens_core::{RemoteComment, ThreadList, ThreadState};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
 use tauri::ipc::Channel;
@@ -95,8 +101,31 @@ async fn open_agent_login(kind: AgentKind) -> Result<(), AppError> {
 #[tauri::command]
 async fn import_pr(app: State<'_, App>, url: String) -> Result<Snapshot, AppError> {
     let pr = parse_pr_url(&url)?;
-    let snapshot = Gh::locate()?.import(&pr).await?;
-    app.register_snapshot(snapshot).await
+    let error = match app.gh_for(&pr.owner, &pr.repo).await?.import(&pr).await {
+        Ok(snapshot) => return app.register_snapshot(snapshot).await,
+        Err(e) => e,
+    };
+    // Un repo privado puede ser visible solo para otra cuenta de gh (por ejemplo, la
+    // personal cuando la activa es la de trabajo). Se prueba con las demas cuentas y se
+    // recuerda la que funcione; la cuenta activa de gh no cambia.
+    if error.code != ErrorCode::NotFound || app.repo_account(&pr.owner, &pr.repo).await?.is_some() {
+        return Err(error);
+    }
+    let gh = Gh::locate()?;
+    for account in gh.accounts().await.unwrap_or_default() {
+        if account.active {
+            continue;
+        }
+        let Ok(other) = gh.clone().with_account(&account.login) else {
+            continue;
+        };
+        if let Ok(snapshot) = other.import(&pr).await {
+            app.set_repo_account(&pr.owner, &pr.repo, Some(&account.login))
+                .await?;
+            return app.register_snapshot(snapshot).await;
+        }
+    }
+    Err(error)
 }
 
 #[tauri::command]
@@ -127,6 +156,19 @@ async fn link_repo(
 #[tauri::command]
 async fn fetch_objects(app: State<'_, App>, id: String) -> Result<Snapshot, AppError> {
     app.fetch_objects(&id).await
+}
+
+/// Metodo o clase que contiene una linea (tree-sitter); vacio si no aplica.
+#[tauri::command]
+async fn get_symbol_context(
+    app: State<'_, App>,
+    id: String,
+    file_index: u32,
+    side: Side,
+    line: u32,
+    kind: Option<CodeSymbolKind>,
+) -> Result<SymbolContext, AppError> {
+    app.symbol_context(&id, file_index, side, line, kind).await
 }
 
 #[tauri::command]
@@ -289,8 +331,87 @@ async fn update_draft(
 }
 
 #[tauri::command]
+async fn approve_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.approve_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn discard_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.discard_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn restore_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.restore_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn reanchor_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+    anchor: DraftInput,
+) -> Result<Draft, AppError> {
+    app.reanchor_draft(&draft_id, version, anchor).await
+}
+
+#[tauri::command]
+async fn preview_comment(
+    app: State<'_, App>,
+    draft_id: String,
+) -> Result<CommentPreview, AppError> {
+    let snapshot_id = app.draft_snapshot_id(&draft_id).await?;
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.preview_comment(&gh, &draft_id).await
+}
+
+/// Publica un comentario individual ya confirmado en la vista previa.
+#[tauri::command]
+async fn publish_comment(
+    app: State<'_, App>,
+    draft_id: String,
+    confirmed_hash: String,
+) -> Result<Draft, AppError> {
+    let snapshot_id = app.draft_snapshot_id(&draft_id).await?;
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.publish_comment(&gh, &draft_id, &confirmed_hash).await
+}
+
+#[tauri::command]
 async fn delete_draft(app: State<'_, App>, draft_id: String) -> Result<(), AppError> {
     app.delete_draft(&draft_id).await
+}
+
+/// Estado humano de un hallazgo (hipotesis, verificado, reproducido o descartado).
+#[tauri::command]
+async fn set_finding_state(
+    app: State<'_, App>,
+    snapshot_id: String,
+    finding_id: String,
+    state: FindingState,
+) -> Result<(), AppError> {
+    app.set_finding_state(&snapshot_id, &finding_id, state)
+        .await
+}
+
+#[tauri::command]
+async fn finding_states(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Vec<FindingReview>, AppError> {
+    app.finding_states(&snapshot_id).await
 }
 
 #[tauri::command]
@@ -318,8 +439,8 @@ async fn preview_review(
     event: ReviewEvent,
     body: String,
 ) -> Result<ReviewPreview, AppError> {
-    app.preview_review(&Gh::locate()?, &snapshot_id, event, &body)
-        .await
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.preview_review(&gh, &snapshot_id, event, &body).await
 }
 
 /// Publica solo si `payload_hash` coincide con la vista previa confirmada por el usuario.
@@ -331,7 +452,8 @@ async fn publish_review(
     body: String,
     payload_hash: String,
 ) -> Result<Publication, AppError> {
-    app.publish_review(&Gh::locate()?, &snapshot_id, event, &body, &payload_hash)
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.publish_review(&gh, &snapshot_id, event, &body, &payload_hash)
         .await
 }
 
@@ -347,8 +469,11 @@ async fn publications(
 #[tauri::command]
 async fn refresh_pr(app: State<'_, App>, snapshot_id: String) -> Result<Snapshot, AppError> {
     let current = app.snapshot(&snapshot_id).await?;
-    let fresh = Gh::locate()?.import(&current.pr).await?;
-    app.register_snapshot(fresh).await
+    let gh = app.gh_for(&current.pr.owner, &current.pr.repo).await?;
+    let fresh = app.register_snapshot(gh.import(&current.pr).await?).await?;
+    // Los borradores vigentes siguen al PR; los que perdieron su linea quedan obsoletos.
+    app.carry_drafts(&current.id, &fresh.id).await?;
+    Ok(fresh)
 }
 
 #[tauri::command]
@@ -361,11 +486,99 @@ async fn mark_snapshot_reviewed(
     app: State<'_, App>,
     snapshot_id: String,
 ) -> Result<Checkpoint, AppError> {
-    let identity = match Gh::locate() {
+    let identity = match gh_for_snapshot(&app, &snapshot_id).await {
         Ok(gh) => gh.account().await.ok(),
         Err(_) => None,
     };
     app.mark_snapshot_reviewed(&snapshot_id, identity).await
+}
+
+/// Relacion con otro PR del que depende (base apilada).
+#[tauri::command]
+async fn get_stack(app: State<'_, App>, snapshot_id: String) -> Result<StackInfo, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    Ok(app.stack(&gh, &snapshot_id).await)
+}
+
+/// Hilos de revision existentes en GitHub.
+#[tauri::command]
+async fn list_threads(app: State<'_, App>, snapshot_id: String) -> Result<ThreadList, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.threads(&gh, &snapshot_id).await
+}
+
+/// Resuelve o reabre un hilo (la interfaz ya pidio confirmacion).
+#[tauri::command]
+async fn set_thread_resolved(
+    app: State<'_, App>,
+    snapshot_id: String,
+    root_id: u64,
+    resolved: bool,
+) -> Result<ThreadState, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.set_thread_resolved(&gh, &snapshot_id, root_id, resolved)
+        .await
+}
+
+/// Responde un hilo existente (la interfaz ya pidio confirmacion).
+#[tauri::command]
+async fn reply_thread(
+    app: State<'_, App>,
+    snapshot_id: String,
+    comment_id: u64,
+    body: String,
+) -> Result<RemoteComment, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.reply_thread(&gh, &snapshot_id, comment_id, &body).await
+}
+
+async fn gh_for_snapshot(app: &App, snapshot_id: &str) -> Result<Gh, AppError> {
+    let snapshot = app.snapshot(snapshot_id).await?;
+    app.gh_for(&snapshot.pr.owner, &snapshot.pr.repo).await
+}
+
+/// Cuentas de github.com con sesion en gh y la elegida para el repositorio.
+#[tauri::command]
+async fn repo_accounts(
+    app: State<'_, App>,
+    owner: String,
+    repo: String,
+) -> Result<RepoAccounts, AppError> {
+    let accounts = Gh::locate()?.accounts().await?;
+    let selected = app.repo_account(&owner, &repo).await?;
+    Ok(RepoAccounts { accounts, selected })
+}
+
+#[tauri::command]
+async fn set_repo_account(
+    app: State<'_, App>,
+    owner: String,
+    repo: String,
+    login: Option<String>,
+) -> Result<(), AppError> {
+    app.set_repo_account(&owner, &repo, login.as_deref()).await
+}
+
+#[tauri::command]
+async fn get_retention_days(app: State<'_, App>) -> Result<u32, AppError> {
+    app.retention_days().await
+}
+
+#[tauri::command]
+async fn set_retention_days(app: State<'_, App>, days: u32) -> Result<(), AppError> {
+    app.set_retention_days(days).await
+}
+
+/// Bandeja guardada, sin red.
+#[tauri::command]
+async fn get_inbox(app: State<'_, App>) -> Result<Inbox, AppError> {
+    app.inbox().await
+}
+
+/// Consulta GitHub con todas las cuentas de gh y actualiza la bandeja.
+#[tauri::command]
+async fn sync_inbox(app: State<'_, App>) -> Result<Inbox, AppError> {
+    app.sync_inbox_now(&Gh::locate()?).await
 }
 
 fn internal(message: &str) -> AppError {
@@ -387,7 +600,11 @@ async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
     }
     let store = Store::open(&data_dir.join("reviewlens.sqlite")).await?;
     let app = App::new(store).with_work_dir(data_dir.join("work"));
-    app.recover_publications().await?;
+    // Antes de aceptar comandos: un intento Pendiente no puede quedar como tal.
+    let recovered = app.recover_publications().await?;
+    if recovered > 0 {
+        log::warn!("{recovered} publicacion(es) interrumpidas quedaron como desconocidas");
+    }
     Ok(app)
 }
 
@@ -396,17 +613,45 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .max_file_size(1_000_000)
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?;
             let state =
                 tauri::async_runtime::block_on(open_app(data_dir)).map_err(|e| e.message)?;
             app.manage(state);
             app.manage(Runs::default());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<App>().startup_maintenance().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_health,
             refresh_pr,
+            get_inbox,
+            set_finding_state,
+            finding_states,
+            get_stack,
+            approve_draft,
+            discard_draft,
+            restore_draft,
+            reanchor_draft,
+            preview_comment,
+            publish_comment,
+            list_threads,
+            reply_thread,
+            set_thread_resolved,
+            sync_inbox,
+            get_retention_days,
+            set_retention_days,
+            repo_accounts,
+            set_repo_account,
             review_delta,
             mark_snapshot_reviewed,
             set_agent,
@@ -418,6 +663,7 @@ pub fn run() {
             link_repo,
             fetch_objects,
             get_code_context,
+            get_symbol_context,
             analyze_snapshot,
             cancel_analysis,
             get_analysis,

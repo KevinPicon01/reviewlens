@@ -11,9 +11,10 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Adaptador de Claude Code: modo no interactivo, streaming JSON, cancelacion, timeout,
   entorno minimo, verificacion del evento init y deteccion de sesion vencida.
 - [x] Gate real del sandbox (G1-G3) con Claude Code 2.1.211: lecturas acotadas a `./**`, stream crudo sin el secreto, 3 denegaciones (ruta absoluta, `..`, Grep).
+- [x] Smoke real de publicacion en el repo propio (PR #1): review COMMENT con comentario anclado, sin doble publicacion (`examples/publish_smoke.rs`).
+- [x] Autorrevision: ReviewLens analizo su propio PR #1 (563/563 lineas).
 - [x] Analisis real de un PR publico (`cargo run -p reviewlens-app --example analyze_pr -- <url> --model haiku`).
   Requiere sesion valida de `claude`.
-- [ ] Consultas de bandeja (`gh search prs`).
 
 ## E1: setup, Home, snapshots y diff
 
@@ -59,9 +60,17 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Delta desde el checkpoint: entre heads (aviso de force-push), interdiff por archivo tras rebase, o diff completo con el motivo.
 - [x] Archivos con el mismo cambio ya revisado y archivos que salieron del PR.
 - [x] Refs propias por SHA (`refs/reviewlens/pr/<n>/sha/`), liberadas al avanzar el checkpoint.
-- [ ] Limpieza por PR cerrado (30 dias) y reconciliacion de refs huerfanas al iniciar (E5).
+- [x] Limpieza al iniciar: refs de PRs cerrados hace mas de 30 dias (configurable) y refs huerfanas.
 - [x] Al iniciar, las publicaciones Pendientes pasan a Desconocidas; reintentar el mismo contenido verifica primero en GitHub.
 
-## E5
+## E5: hardening
 
-Hardening y piloto. Ver la especificacion.
+- [x] Bandeja (`gh search prs`) con todas las cuentas de gh, cache local, pestanas, filtros y sincronizacion cada 5 min.
+- [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
+- [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
+- [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff, respuesta confirmada y resolver o reabrir (GraphQL), con estado fresco y permisos de la cuenta.
+- [x] R14: borradores con aprobacion, descarte reversible, obsoletos tras un push con reanclaje y publicacion individual con reconciliacion.
+- [x] Estado del espacio de trabajo por snapshot (pestana, bloque, archivo, scroll, seleccion) para retomar la revision.
+- [x] R13: PR dependiente cuando la base es la rama head de otro PR abierto, con SHA y estado desconocido si no se puede comprobar.
+- [x] R11: metodo, clase y archivo completo desde la seleccion, leidos por SHA (tree-sitter para Ruby y Rust; sin limites inventados ante errores de sintaxis).
+- [x] R12: alcance por bloque sin inferir requisitos ausentes, hallazgos con id estable deduplicados por causa y evidencia, estado humano persistido y aviso ante afirmaciones de ejecucion.

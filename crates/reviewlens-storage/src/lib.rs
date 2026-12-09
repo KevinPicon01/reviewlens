@@ -11,6 +11,7 @@ use reviewlens_core::{
     Analysis, AppError, BlockReview, BlockState, ChatMessage, ChatSession, Checkpoint, Draft,
     ErrorCode, PrRef, Publication, PublicationStatus, Snapshot, SnapshotSummary,
 };
+use reviewlens_core::{FindingReview, FindingState};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
@@ -167,6 +168,19 @@ impl Store {
         .await
         .map_err(db_error)?;
         Ok(())
+    }
+
+    /// Repositorios vinculados: (owner, repo, ruta local), claves en minusculas.
+    pub async fn linked_repos(&self) -> Result<Vec<(String, String, String)>, AppError> {
+        let rows =
+            sqlx::query("SELECT owner, name, local_path FROM repositories ORDER BY owner, name")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_error)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("owner"), r.get("name"), r.get("local_path")))
+            .collect())
     }
 
     pub async fn repo_path(&self, owner: &str, repo: &str) -> Result<Option<String>, AppError> {
@@ -468,6 +482,45 @@ impl Store {
         .map(|r| {
             Ok(BlockReview {
                 block_id: r.get("block_id"),
+                state: from_json(&format!("\"{}\"", r.get::<String, _>("state")))?,
+            })
+        })
+        .collect()
+    }
+
+    pub async fn set_finding_state(
+        &self,
+        snapshot_id: &str,
+        finding_id: &str,
+        state: FindingState,
+        at: &str,
+    ) -> Result<(), AppError> {
+        sqlx::query(
+            "INSERT INTO finding_states (snapshot_id, finding_id, state, updated_at) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (snapshot_id, finding_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
+        )
+        .bind(snapshot_id)
+        .bind(finding_id)
+        .bind(enum_str(&state)?)
+        .bind(at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn finding_states(&self, snapshot_id: &str) -> Result<Vec<FindingReview>, AppError> {
+        sqlx::query(
+            "SELECT finding_id, state FROM finding_states WHERE snapshot_id = ? ORDER BY finding_id",
+        )
+        .bind(snapshot_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?
+        .iter()
+        .map(|r| {
+            Ok(FindingReview {
+                finding_id: r.get("finding_id"),
                 state: from_json(&format!("\"{}\"", r.get::<String, _>("state")))?,
             })
         })

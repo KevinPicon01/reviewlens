@@ -147,6 +147,8 @@ async fn with_blocks(app: &App, id: &str) {
         questions: vec![],
         findings: vec![],
         unclassified: false,
+        scope: None,
+        scope_reason: String::new(),
     };
     app.store()
         .save_analysis(&Analysis {
@@ -263,9 +265,7 @@ async fn preview_shows_exact_payload_and_warnings() {
     app.set_block_state(&id, "b1", BlockState::Reviewed)
         .await
         .unwrap();
-    app.create_draft(&id, anchored(2, "Por que?"))
-        .await
-        .unwrap();
+    approved(&app, &id, anchored(2, "Por que?")).await;
     let gh = FakeGitHub::new(&[HEAD], Ok(remote(1, "kevin", HEAD, "")));
     let preview = app
         .preview_review(&gh, &id, ReviewEvent::Comment, "Resumen")
@@ -294,7 +294,7 @@ async fn preview_shows_exact_payload_and_warnings() {
 #[tokio::test]
 async fn publish_requires_matching_hash() {
     let (_d, app, id) = setup().await;
-    app.create_draft(&id, anchored(2, "x")).await.unwrap();
+    approved(&app, &id, anchored(2, "x")).await;
     let gh = FakeGitHub::new(&[HEAD], Ok(remote(1, "kevin", HEAD, "")));
     let err = app
         .publish_review(&gh, &id, ReviewEvent::Comment, "r", &"0".repeat(64))
@@ -304,8 +304,14 @@ async fn publish_requires_matching_hash() {
     assert!(gh.posts().is_empty());
 }
 
+/// Desde R14 solo los borradores aprobados entran en la revision final.
+async fn approved(app: &App, id: &str, input: DraftInput) {
+    let d = app.create_draft(id, input).await.unwrap();
+    app.approve_draft(&d.id, d.version).await.unwrap();
+}
+
 async fn confirmed(app: &App, gh: &FakeGitHub, id: &str) -> String {
-    app.create_draft(id, anchored(2, "Por que?")).await.unwrap();
+    approved(app, id, anchored(2, "Por que?")).await;
     app.preview_review(gh, id, ReviewEvent::Comment, "Resumen")
         .await
         .unwrap()
@@ -383,7 +389,7 @@ async fn github_error_keeps_drafts() {
             .await
             .unwrap()
             .iter()
-            .all(|d| d.status == DraftStatus::Pending)
+            .all(|d| d.status == DraftStatus::Approved)
     );
 }
 
@@ -435,7 +441,7 @@ async fn timeout_without_match_is_unknown() {
             .await
             .unwrap()
             .iter()
-            .all(|d| d.status == DraftStatus::Pending)
+            .all(|d| d.status == DraftStatus::Approved)
     );
 }
 

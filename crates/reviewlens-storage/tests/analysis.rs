@@ -77,6 +77,8 @@ fn block(id: &str, fragment_ids: &[&str], risk: Risk) -> Block {
         questions: vec!["por que?".into()],
         findings: vec![],
         unclassified: false,
+        scope: None,
+        scope_reason: String::new(),
     }
 }
 
