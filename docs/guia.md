@@ -67,6 +67,9 @@ En la pestaña **Borradores** del panel derecho:
 - Marca cada bloque con **Marcar como revisado**. "Revisado" significa que tú lo
   inspeccionaste, no que el cambio sea correcto.
 
+Al volver a abrir un PR, ReviewLens recuerda la pestaña, el bloque o archivo, la posición
+del scroll, el panel derecho y la selección donde lo dejaste.
+
 ## 4b. Conversaciones existentes
 
 La pestaña **Conversaciones** muestra los hilos de revisión que ya existen en GitHub, agrupados

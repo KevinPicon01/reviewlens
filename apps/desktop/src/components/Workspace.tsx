@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
 import type { Draft } from "../bindings/Draft";
 import type { AppError } from "../bindings/AppError";
@@ -17,6 +17,7 @@ import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./Analysis
 import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
+import { loadState, saveState } from "../lib/workspaceState";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
@@ -56,17 +57,39 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const file = files[selected];
   const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
 
-  useEffect(() => {
-    setAnalysis(null);
-    setSelectedBlock(-1);
-    analysisApi
-      .get(snapshot.id)
-      .then(setAnalysis)
-      .catch(() => setAnalysis(null));
-  }, [snapshot.id]);
-
   const [selection, setSelection] = useState<Selection | null>(null);
   const [aside, setAside] = useState<"chat" | "drafts" | "threads">("chat");
+  const mainRef = useRef<HTMLElement>(null);
+  // Snapshot cuyo estado ya se restauro; hasta entonces no se guarda nada encima.
+  const restoredFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    const saved = loadState(localStorage, snapshot.id);
+    restoredFor.current = null;
+    setAnalysis(null);
+    setSelectedBlock(-1);
+    if (saved) {
+      setTab(saved.tab);
+      setAside(saved.aside);
+      setSelection(saved.selection);
+      const index = files.findIndex((f) => displayPath(f) === saved.filePath);
+      if (index >= 0) setSelected(index);
+    }
+    analysisApi
+      .get(snapshot.id)
+      .then((loaded) => {
+        setAnalysis(loaded);
+        const index = loaded && saved?.blockId ? loaded.blocks.findIndex((b) => b.id === saved.blockId) : -1;
+        if (index >= 0) setSelectedBlock(index);
+      })
+      .catch(() => setAnalysis(null))
+      .finally(() => {
+        restoredFor.current = snapshot.id;
+        requestAnimationFrame(() => {
+          if (saved && mainRef.current) mainRef.current.scrollTop = saved.scrollTop;
+        });
+      });
+  }, [snapshot.id, files]);
   const [account, setAccount] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
@@ -85,6 +108,36 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   }, [snapshot.id]);
 
   useEffect(loadReview, [loadReview]);
+
+  const persist = useCallback(() => {
+    if (restoredFor.current !== snapshot.id) return;
+    saveState(localStorage, snapshot.id, {
+      tab,
+      filePath: file ? displayPath(file) : null,
+      blockId: block?.id ?? null,
+      aside,
+      scrollTop: mainRef.current?.scrollTop ?? 0,
+      selection,
+      savedAt: Date.now(),
+    });
+  }, [snapshot.id, tab, file, block, aside, selection]);
+
+  useEffect(persist, [persist]);
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, 300);
+    };
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      main.removeEventListener("scroll", onScroll);
+    };
+  }, [persist]);
 
   const toggleReviewed = async (blockId: string) => {
     const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
@@ -326,7 +379,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           </div>
         </nav>
 
-        <main className="min-w-0 flex-1 overflow-auto">
+        <main ref={mainRef} className="min-w-0 flex-1 overflow-auto">
           {tab === "delta" ? (
             <DeltaPanel
               key={snapshot.id}

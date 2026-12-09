@@ -70,3 +70,4 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
 - [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff y respuesta confirmada. Pendiente: resolver hilos (GraphQL).
 - [x] R14: borradores con aprobacion, descarte reversible, obsoletos tras un push con reanclaje y publicacion individual con reconciliacion.
+- [x] Estado del espacio de trabajo por snapshot (pestana, bloque, archivo, scroll, seleccion) para retomar la revision.
