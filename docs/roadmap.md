@@ -15,7 +15,6 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Autorrevision: ReviewLens analizo su propio PR #1 (563/563 lineas).
 - [x] Analisis real de un PR publico (`cargo run -p reviewlens-app --example analyze_pr -- <url> --model haiku`).
   Requiere sesion valida de `claude`.
-- [x] Bandeja (`gh search prs`) con todas las cuentas de gh, cache local, pestanas, filtros y sincronizacion cada 5 min.
 
 ## E1: setup, Home, snapshots y diff
 
@@ -66,8 +65,11 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 
 ## E5: hardening
 
+- [x] Bandeja (`gh search prs`) con todas las cuentas de gh, cache local, pestanas, filtros y sincronizacion cada 5 min.
 - [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
 - [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
 - [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff y respuesta confirmada. Pendiente: resolver hilos (GraphQL).
 - [x] R14: borradores con aprobacion, descarte reversible, obsoletos tras un push con reanclaje y publicacion individual con reconciliacion.
 - [x] Estado del espacio de trabajo por snapshot (pestana, bloque, archivo, scroll, seleccion) para retomar la revision.
+- [x] R13: PR dependiente cuando la base es la rama head de otro PR abierto, con SHA y estado desconocido si no se puede comprobar.
+- [x] R11: metodo, clase y archivo completo desde la seleccion, leidos por SHA (tree-sitter para Ruby y Rust; sin limites inventados ante errores de sintaxis).

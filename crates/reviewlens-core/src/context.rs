@@ -67,3 +67,33 @@ pub struct WorkspaceStatus {
     pub objects_available: bool,
     pub merge_base: Option<String>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CodeSymbolKind {
+    Method,
+    Class,
+    Module,
+}
+
+/// Metodo, clase o modulo que contiene una linea (limites por tree-sitter).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CodeSymbol {
+    pub kind: CodeSymbolKind,
+    pub name: String,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+/// Simbolo y sus lineas reales. Sin soporte del lenguaje, con errores de sintaxis o fuera de
+/// todo simbolo, ambos son `None` y la interfaz expande por lineas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SymbolContext {
+    pub symbol: Option<CodeSymbol>,
+    pub context: Option<CodeContext>,
+}

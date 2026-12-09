@@ -81,3 +81,30 @@ async fn reply_goes_through_stdin() {
     let body: serde_json::Value = serde_json::from_str(&stdin).unwrap();
     assert_eq!(body["body"], "hola $(whoami); \"x\"");
 }
+
+// Contrato E5 apilados, caso 6.
+#[tokio::test]
+async fn lists_prs_by_head_branch() {
+    let (_d, gh, root) = fake("stack");
+    let found = gh.prs_with_head(&pr(), "feat/base").await.unwrap();
+    assert_eq!(
+        args(&root),
+        vec![
+            "pr",
+            "list",
+            "--repo",
+            "octo/demo",
+            "--head",
+            "feat/base",
+            "--state",
+            "open",
+            "--json",
+            "number,title,url,headRefOid"
+        ]
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].number, 7);
+    assert_eq!(found[0].head_sha, "abc");
+    assert!(gh.prs_with_head(&pr(), "--exec=x").await.is_err());
+    assert!(gh.prs_with_head(&pr(), "a b").await.is_err());
+}

@@ -15,6 +15,7 @@ pub mod health;
 pub mod inbox;
 pub mod pr;
 pub mod review;
+pub mod stack;
 
 pub use agent::AgentEvent;
 pub use analysis::{
@@ -23,6 +24,7 @@ pub use analysis::{
 };
 pub use chat::{ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Role, Selection};
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
+pub use context::{CodeSymbol, CodeSymbolKind, SymbolContext};
 pub use delta::{Checkpoint, DeltaMode, ReviewDelta};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
@@ -34,3 +36,4 @@ pub use review::{
     RemoteReview, ReviewEvent, ReviewPreview,
 };
 pub use review::{CommentPreview, RemoteComment, RemoteThread, group_threads};
+pub use stack::{ParentPr, StackInfo, StackStatus};

@@ -9,12 +9,20 @@ confirmas.
   estado de tu revisión.
 - **Análisis por bloques**: cada línea del diff queda en un bloque (cobertura del 100 %);
   lo que el agente no clasifica queda visible en "Sin clasificar".
+- **Contexto real**: expande líneas, abre el método, la clase o el archivo completo del
+  commit (Ruby y Rust), sin enviarlo al agente.
 - **Chat contextual** sobre el PR, un bloque o una selección de líneas, con citas
   `[ref:...]` verificadas contra el diff.
-- **Comentarios y publicación**: borradores en línea o rango, vista previa exacta,
-  confirmación explícita, verificación del head antes de publicar y sin doble publicación.
+- **Comentarios y publicación**: borradores en línea o rango que apruebas antes de
+  enviarlos, publicación individual o en una revisión final, vista previa exacta,
+  confirmación explícita, verificación del head y sin doble publicación.
+- **Conversaciones**: los hilos que ya existen en GitHub, con navegación al diff y
+  respuesta confirmada.
 - **Actualizaciones**: "Actualizar PR" crea un snapshot nuevo y la pestaña Delta muestra
-  solo lo que cambió desde tu última revisión (con aviso de force-push y rebase).
+  solo lo que cambió desde tu última revisión (con aviso de force-push y rebase); los
+  borradores pasan al commit nuevo o quedan obsoletos si su línea cambió.
+- **PRs apilados**: si la base es la rama de otro PR abierto, se muestra de cuál depende
+  y si su commit coincide.
 - **Local primero**: los datos viven en tu equipo; sin telemetría.
 
 Estado y pendientes: [docs/roadmap.md](docs/roadmap.md). Guía de uso:

@@ -19,6 +19,10 @@ También puedes pegar la URL de cualquier PR. ReviewLens descarga su metadata y 
 `gh` y guarda un **snapshot**: una foto inmutable del PR en un head concreto. Si el PR
 cambia, "Actualizar PR" crea un snapshot nuevo sin perder el anterior.
 
+Si la rama base del PR es la rama de otro PR abierto, el encabezado muestra **Depende de
+#N** con el commit del PR padre; aparece "(desfasado)" si ese commit no coincide con la base
+de tu revisión. El diff sigue siendo solo el de este PR.
+
 ## 2. Analizar por bloques
 
 En la pestaña **Bloques**, pulsa **Analizar con el agente**. El agente agrupa el diff en
@@ -36,6 +40,11 @@ categoría y riesgo.
 
 Atajos: **J/K** para pasar de bloque o archivo, **S** para alternar la vista unificada y la
 vista lado a lado.
+
+Con líneas seleccionadas en el diff, los botones **Método**, **Clase** y **Archivo** abren el
+código real del commit (versión nueva o anterior según el lado). Método y clase usan
+tree-sitter para Ruby y Rust; en otros lenguajes, o si el archivo tiene errores de sintaxis,
+se indica y puedes abrir el archivo completo. Ver código no lo envía al agente.
 
 ## 3. Investigar con el chat
 

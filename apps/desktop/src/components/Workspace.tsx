@@ -17,6 +17,8 @@ import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./Analysis
 import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
+import { StackBadge } from "./StackBadge";
+import { type CodeTarget, CodeViewer } from "./CodeViewer";
 import { loadState, saveState } from "../lib/workspaceState";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
@@ -91,6 +93,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       });
   }, [snapshot.id, files]);
   const [account, setAccount] = useState<string | null>(null);
+  const [code, setCode] = useState<CodeTarget | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [prefill, setPrefill] = useState<string | null>(null);
@@ -245,11 +248,40 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
             {meta.isDraft && " · Draft"} &middot; {meta.state.toLowerCase()}
           </p>
         </div>
+        <StackBadge snapshotId={snapshot.id} />
         <AccountPicker owner={pr.owner} repo={pr.repo} onAccount={setAccount} />
         <span className="text-xs">
           <span className="text-emerald-400">+{totals.add}</span>{" "}
           <span className="text-red-400">-{totals.del}</span>
         </span>
+        {selection && status?.objectsAvailable && (
+          <span className="flex items-center gap-1 text-xs" role="group" aria-label="Abrir codigo de la seleccion">
+            {(["method", "class", null] as const).map((kind) => (
+              <button
+                key={kind ?? "file"}
+                type="button"
+                onClick={() => {
+                  const index = files.findIndex(
+                    (f) => (selection.side === "LEFT" ? f.oldPath : f.newPath) === selection.path,
+                  );
+                  if (index >= 0)
+                    setCode({
+                      snapshotId: snapshot.id,
+                      fileIndex: index,
+                      path: selection.path,
+                      side: selection.side,
+                      line: selection.startLine,
+                      kind,
+                    });
+                }}
+                className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800"
+                title="Codigo real del commit, sin enviarlo al agente"
+              >
+                {kind === "method" ? "Metodo" : kind === "class" ? "Clase" : "Archivo"}
+              </button>
+            ))}
+          </span>
+        )}
         <button
           type="button"
           onClick={() => setMode((m) => (m === "split" ? "unified" : "split"))}
@@ -470,6 +502,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           {aside === "threads" && <ThreadsPanel snapshotId={snapshot.id} account={account} onGoTo={goTo} />}
         </aside>
       </div>
+      {code && <CodeViewer target={code} onClose={() => setCode(null)} />}
       {reviewing && (
         <ReviewDialog snapshotId={snapshot.id} onClose={() => setReviewing(false)} onPublished={loadReview} />
       )}

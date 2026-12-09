@@ -17,14 +17,16 @@ use reviewlens_core::{
     PublicationStatus, Reference, RemoteReview, ReviewDelta, ReviewEvent, ReviewPreview, Role,
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
+use reviewlens_core::{CodeSymbol, CodeSymbolKind, SymbolContext};
 use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
 use reviewlens_core::{RemoteComment, RemoteThread, group_threads};
+use reviewlens_core::{StackInfo, StackStatus};
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
 
 mod github;
 mod runner;
-pub use github::{GitHub, InboxSource, ThreadSource};
+pub use github::{GitHub, InboxSource, StackSource, ThreadSource};
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
 const AGENT_SETTING: &str = "agent";
@@ -1029,6 +1031,67 @@ impl App {
         Ok(publication)
     }
 
+    /// Relacion con otro PR abierto cuya rama head es la base de este. Nunca falla: si no
+    /// se puede comprobar, el estado es Desconocido con el motivo.
+    pub async fn stack<S: StackSource>(&self, source: &S, snapshot_id: &str) -> StackInfo {
+        let snapshot = match self.snapshot(snapshot_id).await {
+            Ok(s) => s,
+            Err(e) => {
+                return StackInfo {
+                    status: StackStatus::Unknown,
+                    base_ref: String::new(),
+                    base_sha: String::new(),
+                    parent: None,
+                    sha_matches: false,
+                    note: Some(e.message),
+                };
+            }
+        };
+        let mut info = StackInfo {
+            status: StackStatus::Unknown,
+            base_ref: snapshot.meta.base_ref_name.clone(),
+            base_sha: snapshot.meta.base_sha.clone(),
+            parent: None,
+            sha_matches: false,
+            note: None,
+        };
+        match source
+            .prs_with_head(&snapshot.pr, &snapshot.meta.base_ref_name)
+            .await
+        {
+            Err(e) => {
+                info.note = Some(format!(
+                    "No se pudo comprobar si depende de otro PR: {}",
+                    e.message
+                ))
+            }
+            Ok(found) if found.is_empty() => info.status = StackStatus::Independent,
+            Ok(found) if found.len() > 1 => {
+                let list: Vec<String> = found.iter().map(|p| format!("#{}", p.number)).collect();
+                info.note = Some(format!(
+                    "Varios PRs abiertos usan la rama {} ({}); no se puede saber de cual depende.",
+                    info.base_ref,
+                    list.join(", ")
+                ));
+            }
+            Ok(mut found) => {
+                let parent = found.remove(0);
+                info.status = StackStatus::Dependent;
+                info.sha_matches = parent.head_sha == info.base_sha;
+                if !info.sha_matches {
+                    info.note = Some(format!(
+                        "El PR #{} esta en {} y la base de esta revision es {}: el padre recibio commits o la base esta desactualizada.",
+                        parent.number,
+                        short(&parent.head_sha),
+                        short(&info.base_sha)
+                    ));
+                }
+                info.parent = Some(parent);
+            }
+        }
+        info
+    }
+
     /// Conversaciones existentes del PR en GitHub, agrupadas en hilos.
     pub async fn threads<T: ThreadSource>(
         &self,
@@ -1563,6 +1626,67 @@ impl App {
         }
         let end = end.min(start.saturating_add(MAX_CONTEXT_LINES - 1));
         repo.code_context(sha, path, start, end).await
+    }
+
+    /// Metodo o clase que contiene `line` en un lado del archivo, leido por SHA.
+    pub async fn symbol_context(
+        &self,
+        snapshot_id: &str,
+        file_index: u32,
+        side: Side,
+        line: u32,
+        kind: Option<CodeSymbolKind>,
+    ) -> Result<SymbolContext, AppError> {
+        let empty = SymbolContext {
+            symbol: None,
+            context: None,
+        };
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let file = usize::try_from(file_index)
+            .ok()
+            .and_then(|i| snapshot.files.get(i))
+            .ok_or_else(|| invalid("El archivo no pertenece a esta revision."))?;
+        let Some((sha, path)) = context_target(&snapshot, file, side) else {
+            return Ok(empty);
+        };
+        let Some(lang) = reviewlens_symbols::Lang::from_path(path) else {
+            return Ok(empty);
+        };
+        let repo = self.require_repo(&snapshot).await?;
+        if !repo.has_commit(sha).await? {
+            return Err(invalid(DOWNLOAD_HINT));
+        }
+        let bytes = repo.read_blob(sha, path).await?;
+        let Ok(source) = std::str::from_utf8(&bytes) else {
+            return Ok(empty);
+        };
+        use reviewlens_symbols::SymbolKind as K;
+        let want = kind.map(|k| match k {
+            CodeSymbolKind::Method => K::Method,
+            CodeSymbolKind::Class => K::Class,
+            CodeSymbolKind::Module => K::Module,
+        });
+        let Some(found) = reviewlens_symbols::enclosing(lang, source, line, want) else {
+            return Ok(empty);
+        };
+        let symbol = CodeSymbol {
+            kind: match found.kind {
+                K::Method => CodeSymbolKind::Method,
+                K::Class => CodeSymbolKind::Class,
+                K::Module => CodeSymbolKind::Module,
+            },
+            name: found.name,
+            start_line: found.start_line,
+            end_line: found.end_line,
+        };
+        let end = symbol
+            .end_line
+            .min(symbol.start_line.saturating_add(MAX_CONTEXT_LINES - 1));
+        let context = repo.code_context(sha, path, symbol.start_line, end).await?;
+        Ok(SymbolContext {
+            symbol: Some(symbol),
+            context: Some(context),
+        })
     }
 
     async fn linked_repo(&self, snapshot: &Snapshot) -> Result<Option<GitRepo>, AppError> {

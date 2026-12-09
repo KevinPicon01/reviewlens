@@ -10,12 +10,14 @@ use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
 use reviewlens_core::CommentPreview;
 use reviewlens_core::Inbox;
+use reviewlens_core::StackInfo;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
     Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
     SnapshotSummary, WorkspaceStatus,
 };
+use reviewlens_core::{CodeSymbolKind, SymbolContext};
 use reviewlens_core::{RemoteComment, RemoteThread};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
@@ -153,6 +155,19 @@ async fn link_repo(
 #[tauri::command]
 async fn fetch_objects(app: State<'_, App>, id: String) -> Result<Snapshot, AppError> {
     app.fetch_objects(&id).await
+}
+
+/// Metodo o clase que contiene una linea (tree-sitter); vacio si no aplica.
+#[tauri::command]
+async fn get_symbol_context(
+    app: State<'_, App>,
+    id: String,
+    file_index: u32,
+    side: Side,
+    line: u32,
+    kind: Option<CodeSymbolKind>,
+) -> Result<SymbolContext, AppError> {
+    app.symbol_context(&id, file_index, side, line, kind).await
 }
 
 #[tauri::command]
@@ -457,6 +472,13 @@ async fn mark_snapshot_reviewed(
     app.mark_snapshot_reviewed(&snapshot_id, identity).await
 }
 
+/// Relacion con otro PR del que depende (base apilada).
+#[tauri::command]
+async fn get_stack(app: State<'_, App>, snapshot_id: String) -> Result<StackInfo, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    Ok(app.stack(&gh, &snapshot_id).await)
+}
+
 /// Hilos de revision existentes en GitHub.
 #[tauri::command]
 async fn list_threads(
@@ -582,6 +604,7 @@ pub fn run() {
             get_health,
             refresh_pr,
             get_inbox,
+            get_stack,
             approve_draft,
             discard_draft,
             restore_draft,
@@ -606,6 +629,7 @@ pub fn run() {
             link_repo,
             fetch_objects,
             get_code_context,
+            get_symbol_context,
             analyze_snapshot,
             cancel_analysis,
             get_analysis,

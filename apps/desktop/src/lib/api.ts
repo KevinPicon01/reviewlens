@@ -22,6 +22,9 @@ import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { Checkpoint } from "../bindings/Checkpoint";
 import type { Inbox } from "../bindings/Inbox";
+import type { CodeSymbolKind } from "../bindings/CodeSymbolKind";
+import type { SymbolContext } from "../bindings/SymbolContext";
+import type { StackInfo } from "../bindings/StackInfo";
 import type { RemoteComment } from "../bindings/RemoteComment";
 import type { RemoteThread } from "../bindings/RemoteThread";
 import type { RepoAccounts } from "../bindings/RepoAccounts";
@@ -52,6 +55,8 @@ export const api = {
   fetchObjects: (id: string) => invoke<Snapshot>("fetch_objects", { id }),
   getCodeContext: (id: string, fileIndex: number, side: Side, start: number, end: number) =>
     invoke<CodeContext>("get_code_context", { id, fileIndex, side, start, end }),
+  getSymbolContext: (id: string, fileIndex: number, side: Side, line: number, kind: CodeSymbolKind | null) =>
+    invoke<SymbolContext>("get_symbol_context", { id, fileIndex, side, line, kind }),
 };
 
 export async function analyzeSnapshot(id: string, onProgress: (p: AnalysisProgress) => void): Promise<Analysis> {
@@ -132,4 +137,8 @@ export const threadApi = {
   list: (snapshotId: string) => invoke<RemoteThread[]>("list_threads", { snapshotId }),
   reply: (snapshotId: string, commentId: number, body: string) =>
     invoke<RemoteComment>("reply_thread", { snapshotId, commentId, body }),
+};
+
+export const stackApi = {
+  get: (snapshotId: string) => invoke<StackInfo>("get_stack", { snapshotId }),
 };

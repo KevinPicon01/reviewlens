@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use reviewlens_core::ParentPr;
 use reviewlens_core::{
     AppError, ErrorCode, GhAccount, PrRef, PullRequestMeta, RemoteReview, Snapshot,
 };
@@ -120,6 +121,60 @@ impl Gh {
             .run(&["api", "user", "--jq", ".login"], Limits::default())
             .await?;
         Ok(out.stdout_text())
+    }
+
+    /// PRs abiertos del repositorio cuya rama head es `branch` (para detectar apilados).
+    pub async fn prs_with_head(&self, pr: &PrRef, branch: &str) -> Result<Vec<ParentPr>, AppError> {
+        let valid = !branch.is_empty()
+            && !branch.starts_with('-')
+            && branch.len() <= 255
+            && branch
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+        if !valid {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Nombre de rama no soportado para buscar PRs dependientes.",
+            ));
+        }
+        let repo = pr.full_name();
+        let out = self
+            .run(
+                &[
+                    "pr",
+                    "list",
+                    "--repo",
+                    &repo,
+                    "--head",
+                    branch,
+                    "--state",
+                    "open",
+                    "--json",
+                    "number,title,url,headRefOid",
+                ],
+                Limits::default(),
+            )
+            .await?;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Item {
+            number: u32,
+            title: String,
+            url: String,
+            head_ref_oid: String,
+        }
+        let items: Vec<Item> = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(ErrorCode::ParseError, format!("Lista de PRs ilegible: {e}"))
+        })?;
+        Ok(items
+            .into_iter()
+            .map(|i| ParentPr {
+                number: i.number,
+                title: i.title,
+                url: i.url,
+                head_sha: i.head_ref_oid,
+            })
+            .collect())
     }
 
     /// Comentarios de revision existentes en el PR (todas las paginas).

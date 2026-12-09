@@ -2,6 +2,7 @@
 
 use std::future::Future;
 
+use reviewlens_core::ParentPr;
 use reviewlens_core::RemoteComment;
 use reviewlens_core::{AppError, GhAccount, InboxItem, InboxScope, PrRef, RemoteReview};
 use reviewlens_github::Gh;
@@ -105,5 +106,20 @@ impl ThreadSource for Gh {
 
     async fn post_comment(&self, pr: &PrRef, payload: &str) -> Result<RemoteComment, AppError> {
         Gh::post_comment(self, pr, payload).await
+    }
+}
+
+/// PRs abiertos por rama head, para detectar dependencias.
+pub trait StackSource {
+    fn prs_with_head(
+        &self,
+        pr: &PrRef,
+        branch: &str,
+    ) -> impl Future<Output = Result<Vec<ParentPr>, AppError>> + Send;
+}
+
+impl StackSource for Gh {
+    async fn prs_with_head(&self, pr: &PrRef, branch: &str) -> Result<Vec<ParentPr>, AppError> {
+        Gh::prs_with_head(self, pr, branch).await
     }
 }
