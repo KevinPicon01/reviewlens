@@ -3,9 +3,19 @@
 Recorrido de una revisión completa en ReviewLens. Para instalar y hacer el setup, ver el
 [README](../README.md).
 
-## 1. Abrir el PR
+## 1. Bandeja y apertura del PR
 
-Pega la URL del PR en la pantalla inicial. ReviewLens descarga su metadata y su diff con
+La pantalla inicial muestra tu **Bandeja**: los PRs abiertos donde te pidieron revisión,
+los tuyos y los que ya revisaste en GitHub, buscados con todas tus cuentas de `gh`. Se
+actualiza al abrir la app, al volver a la ventana y cada 5 minutos; sin red muestra la última
+versión guardada.
+
+- Pestañas: Todos, Por revisar, Mis PRs, En progreso, Revisados y Cambiaron desde tu
+  revisión (GitHub reporta actividad posterior a tu último "revisado hasta aquí").
+- Filtros por repositorio, drafts y bots, y búsqueda por título, autor, repo o `#número`.
+- Cada fila indica por qué aparece y con qué cuenta.
+
+También puedes pegar la URL de cualquier PR. ReviewLens descarga su metadata y su diff con
 `gh` y guarda un **snapshot**: una foto inmutable del PR en un head concreto. Si el PR
 cambia, "Actualizar PR" crea un snapshot nuevo sin perder el anterior.
 

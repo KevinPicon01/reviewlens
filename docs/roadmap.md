@@ -15,7 +15,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Autorrevision: ReviewLens analizo su propio PR #1 (563/563 lineas).
 - [x] Analisis real de un PR publico (`cargo run -p reviewlens-app --example analyze_pr -- <url> --model haiku`).
   Requiere sesion valida de `claude`.
-- [ ] Consultas de bandeja (`gh search prs`).
+- [x] Bandeja (`gh search prs`) con todas las cuentas de gh, cache local, pestanas, filtros y sincronizacion cada 5 min.
 
 ## E1: setup, Home, snapshots y diff
 

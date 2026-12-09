@@ -801,6 +801,10 @@ impl App {
         self.inbox().await
     }
 
+    pub async fn sync_inbox_now<S: InboxSource>(&self, source: &S) -> Result<Inbox, AppError> {
+        self.sync_inbox(source, &now_rfc3339()).await
+    }
+
     /// Ultima bandeja sincronizada, con el estado local recalculado. No usa la red.
     pub async fn inbox(&self) -> Result<Inbox, AppError> {
         let cache: CachedInbox = match self.store.get_setting(INBOX_SETTING).await? {

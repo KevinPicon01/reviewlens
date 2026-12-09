@@ -1,3 +1,4 @@
+import { InboxPanel } from "./InboxPanel";
 import { Preferences } from "./Preferences";
 import { useEffect, useState } from "react";
 import type { AppError } from "../bindings/AppError";
@@ -63,7 +64,7 @@ export function SetupScreen({ onOpen }: Props) {
   };
 
   return (
-    <main className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-8 px-6 py-10">
+    <main className="mx-auto flex min-h-full max-w-4xl flex-col gap-8 px-6 py-10">
       <header>
         <h1 className="text-2xl font-semibold">ReviewLens</h1>
         <p className="mt-1 text-sm text-zinc-400">
@@ -154,10 +155,12 @@ export function SetupScreen({ onOpen }: Props) {
         )}
       </form>
 
+      <InboxPanel ready={ghReady} onOpen={onOpen} />
+
       {recent.length > 0 && (
         <section aria-labelledby="recent-title">
           <h2 id="recent-title" className="mb-2 text-sm font-medium text-zinc-300">
-            Recientes
+            Abiertos recientemente
           </h2>
           <ul className="divide-y divide-zinc-800 rounded-lg border border-zinc-800">
             {recent.map((item) => (

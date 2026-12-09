@@ -20,6 +20,7 @@ import type { HealthReport } from "../bindings/HealthReport";
 import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { Checkpoint } from "../bindings/Checkpoint";
+import type { Inbox } from "../bindings/Inbox";
 import type { RepoAccounts } from "../bindings/RepoAccounts";
 import type { ReviewDelta } from "../bindings/ReviewDelta";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
@@ -109,4 +110,9 @@ export const accountApi = {
 export const prefsApi = {
   retentionDays: () => invoke<number>("get_retention_days"),
   setRetentionDays: (days: number) => invoke<void>("set_retention_days", { days }),
+};
+
+export const inboxApi = {
+  get: () => invoke<Inbox>("get_inbox"),
+  sync: () => invoke<Inbox>("sync_inbox"),
 };

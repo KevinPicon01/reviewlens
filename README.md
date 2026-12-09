@@ -5,6 +5,8 @@ bloques de cambio con intención y riesgo, permite investigar cada bloque conver
 agente de IA que ya usas (BYOA: *bring your own agent*) y publica en GitHub solo lo que tú
 confirmas.
 
+- **Bandeja**: los PRs donde participas, de todas tus cuentas de `gh`, con filtros y
+  estado de tu revisión.
 - **Análisis por bloques**: cada línea del diff queda en un bloque (cobertura del 100 %);
   lo que el agente no clasifica queda visible en "Sin clasificar".
 - **Chat contextual** sobre el PR, un bloque o una selección de líneas, con citas
@@ -111,8 +113,8 @@ Al abrir ReviewLens aparece la pantalla de Setup. Revísala de arriba abajo:
      el comando oficial del agente (por ejemplo, `claude`). Completa el login ahí.
    - Vuelve a la app y pulsa **Ya inicie sesion** para verificar de nuevo.
    - La elección queda guardada y puedes cambiarla después desde el Setup.
-3. **Abrir un PR**: pega la URL de un pull request
-   (`https://github.com/owner/repo/pull/123`) o abre uno reciente.
+3. **Abrir un PR**: elige uno de la **Bandeja** o pega la URL de un pull request
+   (`https://github.com/owner/repo/pull/123`).
 
 ### Vincular el repositorio local (recomendado)
 

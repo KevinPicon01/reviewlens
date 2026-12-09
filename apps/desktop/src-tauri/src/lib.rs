@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
+use reviewlens_core::Inbox;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
@@ -430,6 +431,18 @@ async fn set_retention_days(app: State<'_, App>, days: u32) -> Result<(), AppErr
     app.set_retention_days(days).await
 }
 
+/// Bandeja guardada, sin red.
+#[tauri::command]
+async fn get_inbox(app: State<'_, App>) -> Result<Inbox, AppError> {
+    app.inbox().await
+}
+
+/// Consulta GitHub con todas las cuentas de gh y actualiza la bandeja.
+#[tauri::command]
+async fn sync_inbox(app: State<'_, App>) -> Result<Inbox, AppError> {
+    app.sync_inbox_now(&Gh::locate()?).await
+}
+
 fn internal(message: &str) -> AppError {
     AppError::new(ErrorCode::Internal, message)
 }
@@ -483,6 +496,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_health,
             refresh_pr,
+            get_inbox,
+            sync_inbox,
             get_retention_days,
             set_retention_days,
             repo_accounts,
