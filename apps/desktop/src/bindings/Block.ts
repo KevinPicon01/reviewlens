@@ -3,6 +3,7 @@ import type { Category } from "./Category";
 import type { Evidence } from "./Evidence";
 import type { Finding } from "./Finding";
 import type { Risk } from "./Risk";
+import type { Scope } from "./Scope";
 
 /**
  * Grupo de fragmentos con una intencion comun, la unidad de revision.
@@ -11,4 +12,9 @@ export type Block = { id: string, title: string, intent: string, category: Categ
 /**
  * Bloque de respaldo con los fragmentos que el agente no clasifico.
  */
-unclassified: boolean, };
+unclassified: boolean, 
+/**
+ * Alcance respecto al requerimiento descrito en el PR. `None` en analisis antiguos y
+ * en "Sin clasificar".
+ */
+scope: Scope | null, scopeReason: string, };

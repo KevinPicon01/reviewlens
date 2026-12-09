@@ -22,6 +22,8 @@ import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { Checkpoint } from "../bindings/Checkpoint";
 import type { Inbox } from "../bindings/Inbox";
+import type { FindingReview } from "../bindings/FindingReview";
+import type { FindingState } from "../bindings/FindingState";
 import type { CodeSymbolKind } from "../bindings/CodeSymbolKind";
 import type { SymbolContext } from "../bindings/SymbolContext";
 import type { StackInfo } from "../bindings/StackInfo";
@@ -68,6 +70,9 @@ export async function analyzeSnapshot(id: string, onProgress: (p: AnalysisProgre
 export const analysisApi = {
   get: (id: string) => invoke<Analysis | null>("get_analysis", { id }),
   cancel: (id: string) => invoke<void>("cancel_analysis", { id }),
+  findingStates: (snapshotId: string) => invoke<FindingReview[]>("finding_states", { snapshotId }),
+  setFindingState: (snapshotId: string, findingId: string, state: FindingState) =>
+    invoke<void>("set_finding_state", { snapshotId, findingId, state }),
 };
 
 export async function sendMessage(

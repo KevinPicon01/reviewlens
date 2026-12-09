@@ -8,7 +8,8 @@ confirmas.
 - **Bandeja**: los PRs donde participas, de todas tus cuentas de `gh`, con filtros y
   estado de tu revisión.
 - **Análisis por bloques**: cada línea del diff queda en un bloque (cobertura del 100 %);
-  lo que el agente no clasifica queda visible en "Sin clasificar".
+  lo que el agente no clasifica queda visible en "Sin clasificar". Cada bloque indica su
+  alcance frente a la descripción del PR y sus hallazgos, que tú verificas o descartas.
 - **Contexto real**: expande líneas, abre el método, la clase o el archivo completo del
   commit (Ruby y Rust), sin enviarlo al agente.
 - **Chat contextual** sobre el PR, un bloque o una selección de líneas, con citas

@@ -32,7 +32,12 @@ bloques con:
 - riesgo con sus razones (algunas reglas, como migraciones o secretos, solo pueden
   elevarlo);
 - evidencias (archivo, lado y rango) y preguntas sugeridas para investigar;
-- hallazgos, siempre como hipótesis hasta que los verifiques.
+- **alcance** frente a lo que pide la descripción del PR: necesario, justificado, dudoso o
+  sin evidencia. Si el PR no tiene descripción, nada se marca como necesario;
+- hallazgos, siempre como hipótesis. Tú cambias su **Estado** a verificado leyendo el
+  código, reproducido o descartado; el agente nunca lo hace. Los hallazgos repetidos (misma
+  causa y evidencia) se unifican, y si el agente dice haber ejecutado pruebas aparece un
+  aviso: solo puede leer archivos.
 
 Toda línea del diff queda en algún bloque. Lo que el agente no pudo clasificar aparece en
 **Sin clasificar**, nunca se pierde. El resumen del PR muestra la distribución por

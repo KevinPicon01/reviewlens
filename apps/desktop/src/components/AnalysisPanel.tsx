@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { FindingState } from "../bindings/FindingState";
+import type { Scope } from "../bindings/Scope";
 import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AppError } from "../bindings/AppError";
@@ -17,6 +19,21 @@ import {
 } from "../lib/analysis";
 import { analysisApi, analyzeSnapshot, toAppError } from "../lib/api";
 import { type DiffMode, DiffView } from "./DiffView";
+
+const SCOPE: Record<Scope, { label: string; tone: string }> = {
+  necessary: { label: "necesario", tone: "text-emerald-300" },
+  justified: { label: "justificado", tone: "text-sky-300" },
+  doubtful: { label: "dudoso", tone: "text-amber-300" },
+  noEvidence: { label: "sin evidencia", tone: "text-zinc-400" },
+};
+
+/** Estados que decide la persona; el agente siempre entrega hipotesis. */
+const FINDING_STATES: { value: FindingState; label: string }[] = [
+  { value: "hypothesis", label: "Hipotesis" },
+  { value: "staticallyVerified", label: "Verificado leyendo el codigo" },
+  { value: "reproduced", label: "Reproducido" },
+  { value: "discarded", label: "Descartado" },
+];
 
 const EVIDENCE_KIND = { observation: "Observacion", inference: "Inferencia", hypothesis: "Hipotesis" } as const;
 const SEVERITY = { info: "Info", minor: "Menor", major: "Mayor", critical: "Critico" } as const;
@@ -242,6 +259,26 @@ export function BlockView({
   onToggleReviewed: () => void;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
+  const [states, setStates] = useState<Record<string, FindingState>>({});
+  const [stateError, setStateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    analysisApi
+      .findingStates(snapshot.id)
+      .then((all) => setStates(Object.fromEntries(all.map((r) => [r.findingId, r.state]))))
+      .catch(() => setStates({}));
+  }, [snapshot.id, analysis.createdAt]);
+
+  const setFinding = async (findingId: string, state: FindingState) => {
+    setStateError(null);
+    try {
+      await analysisApi.setFindingState(snapshot.id, findingId, state);
+      setStates((s) => ({ ...s, [findingId]: state }));
+    } catch (e) {
+      setStateError(toAppError(e).message);
+    }
+  };
+
   return (
     <div>
       <section className="space-y-3 border-b border-zinc-800 p-4 text-sm">
@@ -262,6 +299,12 @@ export function BlockView({
         </div>
         <p className="text-zinc-300">{block.intent}</p>
         <p className="text-xs text-zinc-500">{CATEGORY_LABEL[block.category]}</p>
+        {block.scope && (
+          <p className="text-xs">
+            <span className={SCOPE[block.scope].tone}>Alcance: {SCOPE[block.scope].label}</span>
+            {block.scopeReason && <span className="text-zinc-400"> &middot; {block.scopeReason}</span>}
+          </p>
+        )}
         {block.riskReasons.length > 0 && (
           <ul className="list-disc pl-5 text-xs text-zinc-400">
             {block.riskReasons.map((r, i) => (
@@ -272,15 +315,39 @@ export function BlockView({
         {block.findings.length > 0 && (
           <div>
             <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Hallazgos por verificar</h3>
+            {stateError && (
+              <p role="alert" className="mb-1 text-xs text-red-400">
+                {stateError}
+              </p>
+            )}
             <ul className="space-y-2">
               {block.findings.map((f, i) => (
-                <li key={i} className="rounded border border-zinc-800 p-2 text-xs">
+                <li
+                  key={f.id || i}
+                  className={`rounded border border-zinc-800 p-2 text-xs ${states[f.id] === "discarded" ? "opacity-50" : ""}`}
+                >
                   <div className="font-medium">
                     {SEVERITY[f.severity]}: {f.hypothesis}
                   </div>
                   <div className="text-zinc-400">Impacto: {f.impact}</div>
-                  <div className="text-zinc-500">
-                    Confianza {CONFIDENCE[f.confidence]} &middot; sin verificar
+                  <div className="flex items-center gap-2 text-zinc-500">
+                    <span>Confianza {CONFIDENCE[f.confidence]}</span>
+                    {f.id && (
+                      <label className="ml-auto flex items-center gap-1">
+                        Estado
+                        <select
+                          value={states[f.id] ?? "hypothesis"}
+                          onChange={(e) => setFinding(f.id, e.target.value as FindingState)}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-1 text-zinc-200"
+                        >
+                          {FINDING_STATES.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
                   <EvidenceLinks evidence={f.evidence} onEvidence={onEvidence} />
                 </li>

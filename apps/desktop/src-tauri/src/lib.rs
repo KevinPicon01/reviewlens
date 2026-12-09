@@ -18,6 +18,7 @@ use reviewlens_core::{
     SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_core::{CodeSymbolKind, SymbolContext};
+use reviewlens_core::{FindingReview, FindingState};
 use reviewlens_core::{RemoteComment, RemoteThread};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
@@ -393,6 +394,26 @@ async fn delete_draft(app: State<'_, App>, draft_id: String) -> Result<(), AppEr
     app.delete_draft(&draft_id).await
 }
 
+/// Estado humano de un hallazgo (hipotesis, verificado, reproducido o descartado).
+#[tauri::command]
+async fn set_finding_state(
+    app: State<'_, App>,
+    snapshot_id: String,
+    finding_id: String,
+    state: FindingState,
+) -> Result<(), AppError> {
+    app.set_finding_state(&snapshot_id, &finding_id, state)
+        .await
+}
+
+#[tauri::command]
+async fn finding_states(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Vec<FindingReview>, AppError> {
+    app.finding_states(&snapshot_id).await
+}
+
 #[tauri::command]
 async fn set_block_state(
     app: State<'_, App>,
@@ -604,6 +625,8 @@ pub fn run() {
             get_health,
             refresh_pr,
             get_inbox,
+            set_finding_state,
+            finding_states,
             get_stack,
             approve_draft,
             discard_draft,

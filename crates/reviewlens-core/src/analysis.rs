@@ -78,7 +78,7 @@ pub struct Evidence {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum Severity {
@@ -102,6 +102,9 @@ pub enum Confidence {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Finding {
+    /// Estable para la misma causa y evidencia; permite guardar su estado humano.
+    #[serde(default)]
+    pub id: String,
     pub severity: Severity,
     pub hypothesis: String,
     pub impact: String,
@@ -134,6 +137,42 @@ pub struct Block {
     pub findings: Vec<Finding>,
     /// Bloque de respaldo con los fragmentos que el agente no clasifico.
     pub unclassified: bool,
+    /// Alcance respecto al requerimiento descrito en el PR. `None` en analisis antiguos y
+    /// en "Sin clasificar".
+    #[serde(default)]
+    pub scope: Option<Scope>,
+    #[serde(default)]
+    pub scope_reason: String,
+}
+
+/// Alcance de un bloque frente a lo que pide el PR. No se infieren requisitos ausentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Scope {
+    Necessary,
+    Justified,
+    Doubtful,
+    NoEvidence,
+}
+
+/// Estado que la persona da a un hallazgo. El agente nunca lo cambia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FindingState {
+    Hypothesis,
+    StaticallyVerified,
+    Reproduced,
+    Discarded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FindingReview {
+    pub finding_id: String,
+    pub state: FindingState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

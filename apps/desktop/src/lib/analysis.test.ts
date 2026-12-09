@@ -15,6 +15,8 @@ const block = (id: string, fragmentIds: string[], over: Partial<Block> = {}): Bl
   questions: [],
   findings: [],
   unclassified: false,
+  scope: null,
+  scopeReason: "",
   ...over,
 });
 

@@ -147,6 +147,8 @@ async fn with_blocks(app: &App, id: &str) {
         questions: vec![],
         findings: vec![],
         unclassified: false,
+        scope: None,
+        scope_reason: String::new(),
     };
     app.store()
         .save_analysis(&Analysis {

@@ -22,6 +22,7 @@ pub use analysis::{
     Analysis, AnalysisProgress, Block, Category, Confidence, Coverage, Evidence, EvidenceKind,
     Finding, Fragment, Risk, Severity,
 };
+pub use analysis::{FindingReview, FindingState, Scope};
 pub use chat::{ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Role, Selection};
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
 pub use context::{CodeSymbol, CodeSymbolKind, SymbolContext};

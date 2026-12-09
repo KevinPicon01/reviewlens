@@ -73,3 +73,4 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Estado del espacio de trabajo por snapshot (pestana, bloque, archivo, scroll, seleccion) para retomar la revision.
 - [x] R13: PR dependiente cuando la base es la rama head de otro PR abierto, con SHA y estado desconocido si no se puede comprobar.
 - [x] R11: metodo, clase y archivo completo desde la seleccion, leidos por SHA (tree-sitter para Ruby y Rust; sin limites inventados ante errores de sintaxis).
+- [x] R12: alcance por bloque sin inferir requisitos ausentes, hallazgos con id estable deduplicados por causa y evidencia, estado humano persistido y aviso ante afirmaciones de ejecucion.

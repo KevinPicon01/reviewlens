@@ -11,7 +11,7 @@ use std::future::Future;
 
 use reviewlens_core::{
     Analysis, AnalysisProgress, AppError, Block, Category, Coverage, ErrorCode, Evidence, Finding,
-    Fragment, Risk, Snapshot,
+    Fragment, Risk, Scope, Snapshot,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,7 +21,7 @@ pub use prompt::{build_prompt, output_schema};
 pub use rules::apply_rules;
 
 /// Cambia cuando cambia el prompt o el esquema; se guarda con cada analisis.
-pub const PROMPT_VERSION: &str = "analysis-v1";
+pub const PROMPT_VERSION: &str = "analysis-v2";
 pub const UNCLASSIFIED_TITLE: &str = "Sin clasificar";
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +136,10 @@ struct ProposedBlock {
     questions: Vec<String>,
     #[serde(default)]
     findings: Vec<Finding>,
+    #[serde(default)]
+    scope: Option<Scope>,
+    #[serde(default)]
+    scope_reason: String,
 }
 
 const MAX_TEXT: usize = 2000;
@@ -197,6 +201,16 @@ pub fn validate(
         if fragment_ids.is_empty() {
             continue;
         }
+        let (scope, scope_reason) =
+            resolve_scope(proposed.scope, &proposed.scope_reason, &snapshot.meta.body);
+        for f in &proposed.findings {
+            if claims_execution(f) {
+                warnings.push(format!(
+                    "Un hallazgo dice que se ejecutaron pruebas (\"{}\"), pero el agente solo lee archivos: tratalo como hipotesis.",
+                    clip_to(&f.hypothesis, 80)
+                ));
+            }
+        }
         blocks.push(Block {
             id: String::new(),
             title: clip(&proposed.title),
@@ -211,18 +225,136 @@ pub fn validate(
                 .findings
                 .into_iter()
                 .map(|f| Finding {
+                    id: finding_id(&f),
                     verification: "unverified".into(),
                     ..f
                 })
                 .collect(),
             unclassified: false,
+            scope: Some(scope),
+            scope_reason,
         });
     }
     Ok((blocks, warnings))
 }
 
 fn clip(text: &str) -> String {
-    text.chars().take(MAX_TEXT).collect()
+    clip_to(text, MAX_TEXT)
+}
+
+fn clip_to(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+const NO_REQUIREMENT: &str =
+    "El PR no describe un requerimiento contra el cual comparar este cambio.";
+
+/// Alcance final: sin descripcion no hay requisito que cumplir, y un alcance positivo
+/// necesita un motivo.
+fn resolve_scope(proposed: Option<Scope>, reason: &str, body: &str) -> (Scope, String) {
+    let reason = clip(reason.trim());
+    match proposed {
+        None => (Scope::NoEvidence, reason),
+        Some(Scope::Necessary) if body.trim().is_empty() => {
+            (Scope::NoEvidence, NO_REQUIREMENT.to_string())
+        }
+        Some(Scope::Necessary | Scope::Justified) if reason.is_empty() => {
+            (Scope::NoEvidence, reason)
+        }
+        Some(scope) => (scope, reason),
+    }
+}
+
+/// Texto normalizado para comparar causas: minusculas, sin puntuacion ni espacios extra.
+fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Id estable por causa (hipotesis normalizada) y evidencia (ruta, lado, rango).
+pub fn finding_id(f: &Finding) -> String {
+    let mut evidence: Vec<String> = f
+        .evidence
+        .iter()
+        .map(|e| format!("{}|{:?}|{}|{}", e.path, e.side, e.start_line, e.end_line))
+        .collect();
+    evidence.sort();
+    let key = format!("{}\n{}", normalize(&f.hypothesis), evidence.join("\n"));
+    let hash = reviewlens_diff::diff_hash(key.as_bytes());
+    format!("h{}", &hash[..hash.len().min(12)])
+}
+
+/// Unifica hallazgos con la misma causa y evidencia en todo el analisis: queda el primero,
+/// con la severidad mas alta. Devuelve cuantos se quitaron.
+pub fn dedupe_findings(blocks: &mut [Block]) -> usize {
+    let mut first: std::collections::HashMap<String, (usize, usize)> = Default::default();
+    let mut removed = 0;
+    for bi in 0..blocks.len() {
+        let findings = std::mem::take(&mut blocks[bi].findings);
+        let mut kept = Vec::new();
+        for f in findings {
+            match first.get(&f.id) {
+                Some(&(b, i)) if !f.id.is_empty() => {
+                    let target = if b == bi {
+                        &mut kept[i]
+                    } else {
+                        &mut blocks[b].findings[i]
+                    };
+                    let target: &mut Finding = target;
+                    if f.severity > target.severity {
+                        target.severity = f.severity;
+                    }
+                    removed += 1;
+                }
+                _ => {
+                    first.insert(f.id.clone(), (bi, kept.len()));
+                    kept.push(f);
+                }
+            }
+        }
+        blocks[bi].findings = kept;
+    }
+    removed
+}
+
+/// El agente solo lee archivos: afirmar que corrio pruebas no tiene respaldo.
+fn claims_execution(f: &Finding) -> bool {
+    const CLAIMS: [&str; 10] = [
+        "ejecute los",
+        "ejecute las",
+        "corri los",
+        "corri las",
+        "los tests pasan",
+        "las pruebas pasan",
+        "tests fallan al ejecutar",
+        "al ejecutar los tests",
+        "i ran the",
+        "tests pass",
+    ];
+    let texts = std::iter::once(f.hypothesis.as_str())
+        .chain(std::iter::once(f.impact.as_str()))
+        .chain(f.evidence.iter().map(|e| e.note.as_str()));
+    texts
+        .map(|t| normalize(&strip_accents(t)))
+        .any(|t| CLAIMS.iter().any(|c| t.contains(c)))
+}
+
+fn strip_accents(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'á' | 'Á' => 'a',
+            'é' | 'É' => 'e',
+            'í' | 'Í' => 'i',
+            'ó' | 'Ó' => 'o',
+            'ú' | 'Ú' => 'u',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Errores del agente que no se resuelven reintentando ni degradando a "Sin clasificar".
@@ -308,6 +440,13 @@ pub async fn analyze<R: BatchRunner>(
         return Err(cancelled());
     }
 
+    let merged = dedupe_findings(&mut blocks);
+    if merged > 0 {
+        warnings.push(format!(
+            "{merged} hallazgo(s) repetido(s) con la misma causa y evidencia se unificaron."
+        ));
+    }
+
     let covered: HashSet<&str> = blocks
         .iter()
         .flat_map(|b| b.fragment_ids.iter().map(String::as_str))
@@ -335,6 +474,8 @@ pub async fn analyze<R: BatchRunner>(
             questions: vec![],
             findings: vec![],
             unclassified: true,
+            scope: None,
+            scope_reason: String::new(),
         });
     }
     for (i, block) in blocks.iter_mut().enumerate() {

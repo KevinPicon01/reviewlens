@@ -18,6 +18,7 @@ use reviewlens_core::{
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_core::{CodeSymbol, CodeSymbolKind, SymbolContext};
+use reviewlens_core::{FindingReview, FindingState};
 use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
 use reviewlens_core::{RemoteComment, RemoteThread, group_threads};
 use reviewlens_core::{StackInfo, StackStatus};
@@ -818,6 +819,56 @@ impl App {
         self.store
             .set_block_state(snapshot_id, block_id, state, &now_rfc3339())
             .await
+    }
+
+    /// Estado humano de un hallazgo del analisis actual (el agente nunca lo cambia).
+    pub async fn set_finding_state(
+        &self,
+        snapshot_id: &str,
+        finding_id: &str,
+        state: FindingState,
+    ) -> Result<(), AppError> {
+        if !self.finding_ids(snapshot_id).await?.contains(finding_id) {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "El hallazgo no existe en el analisis actual.",
+            ));
+        }
+        self.store
+            .set_finding_state(snapshot_id, finding_id, state, &now_rfc3339())
+            .await
+    }
+
+    /// Estados de hallazgos que siguen en el analisis actual; los de ids que ya no existen
+    /// (por reanalizar) se ignoran.
+    pub async fn finding_states(&self, snapshot_id: &str) -> Result<Vec<FindingReview>, AppError> {
+        let ids = self.finding_ids(snapshot_id).await?;
+        Ok(self
+            .store
+            .finding_states(snapshot_id)
+            .await?
+            .into_iter()
+            .filter(|r| ids.contains(&r.finding_id))
+            .collect())
+    }
+
+    async fn finding_ids(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<std::collections::HashSet<String>, AppError> {
+        Ok(self
+            .store
+            .get_analysis(snapshot_id)
+            .await?
+            .map(|a| {
+                a.blocks
+                    .into_iter()
+                    .flat_map(|b| b.findings)
+                    .map(|f| f.id)
+                    .filter(|id| !id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub async fn block_states(&self, snapshot_id: &str) -> Result<Vec<BlockReview>, AppError> {
