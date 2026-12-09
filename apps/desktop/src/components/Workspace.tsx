@@ -110,7 +110,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       setRefreshing(false);
     }
   };
-  const pendingDrafts = drafts.filter((d) => d.status === "pending").length;
+  const pendingDrafts = drafts.filter((d) => d.status === "pending" || d.status === "approved" || d.status === "obsolete").length;
 
   const selectLine = (path: string, side: Side, line: number, extend: boolean) => {
     setSelection((current) => {

@@ -81,6 +81,12 @@ pub trait ThreadSource {
         comment_id: u64,
         body: &str,
     ) -> impl Future<Output = Result<RemoteComment, AppError>> + Send;
+    /// Publica un comentario individual con el payload exacto confirmado.
+    fn post_comment(
+        &self,
+        pr: &PrRef,
+        payload: &str,
+    ) -> impl Future<Output = Result<RemoteComment, AppError>> + Send;
 }
 
 impl ThreadSource for Gh {
@@ -95,5 +101,9 @@ impl ThreadSource for Gh {
         body: &str,
     ) -> Result<RemoteComment, AppError> {
         Gh::reply_comment(self, pr, comment_id, body).await
+    }
+
+    async fn post_comment(&self, pr: &PrRef, payload: &str) -> Result<RemoteComment, AppError> {
+        Gh::post_comment(self, pr, payload).await
     }
 }

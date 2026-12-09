@@ -9,6 +9,7 @@ use reviewlens_analysis::chat::{ChatContext, ChatRunner, build_chat_prompt, pars
 use reviewlens_analysis::{BatchLimits, BatchRunner};
 use tokio_util::sync::CancellationToken;
 
+use reviewlens_core::CommentPreview;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, DeltaMode, Draft, DraftInput, DraftStatus,
@@ -457,6 +458,8 @@ impl App {
             version: 1,
             created_at: now.clone(),
             updated_at: now,
+            remote_url: None,
+            carried_from: None,
         };
         self.store.insert_draft(&draft).await?;
         Ok(draft)
@@ -469,21 +472,121 @@ impl App {
         body: &str,
         version: u32,
     ) -> Result<Draft, AppError> {
+        let body = clean_body(body)?;
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| {
+                // Editar retira la aprobacion.
+                if d.status == DraftStatus::Approved {
+                    d.status = DraftStatus::Pending;
+                }
+                d.body = body;
+            },
+        )
+        .await
+    }
+
+    /// Aprueba el borrador para enviarlo (en la revision final o de forma individual).
+    pub async fn approve_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(draft_id, version, &[DraftStatus::Pending], |d| {
+            d.status = DraftStatus::Approved;
+        })
+        .await
+    }
+
+    /// Descarta sin borrar: queda en el historial y puede restaurarse.
+    pub async fn discard_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| d.status = DraftStatus::Discarded,
+        )
+        .await
+    }
+
+    pub async fn restore_draft(&self, draft_id: &str, version: u32) -> Result<Draft, AppError> {
+        self.transition(draft_id, version, &[DraftStatus::Discarded], |d| {
+            d.status = DraftStatus::Pending;
+        })
+        .await
+    }
+
+    /// Cambia el anclaje (validado contra el diff de su snapshot) y retira la aprobacion.
+    pub async fn reanchor_draft(
+        &self,
+        draft_id: &str,
+        version: u32,
+        anchor: DraftInput,
+    ) -> Result<Draft, AppError> {
         let current = self.draft(draft_id).await?;
-        if current.status == DraftStatus::Published {
-            return Err(invalid(
-                "Ese comentario ya se publico; no se puede editar aqui.",
-            ));
+        let snapshot = self.snapshot(&current.snapshot_id).await?;
+        match (&anchor.path, anchor.line) {
+            (Some(path), Some(line)) => reviewlens_review::validate_anchor(
+                &snapshot,
+                path,
+                anchor.side,
+                line,
+                anchor.start_line,
+            )
+            .map_err(|e| invalid(&e))?,
+            (None, None) if anchor.start_line.is_none() => {}
+            _ => return Err(invalid("Anclaje incompleto.")),
         }
+        self.transition(
+            draft_id,
+            version,
+            &[
+                DraftStatus::Pending,
+                DraftStatus::Approved,
+                DraftStatus::Obsolete,
+            ],
+            |d| {
+                d.path = anchor.path;
+                d.side = anchor.side;
+                d.line = anchor.line;
+                d.start_line = anchor.start_line;
+                d.status = DraftStatus::Pending;
+            },
+        )
+        .await
+    }
+
+    /// Aplica `change` si el borrador esta en uno de `allowed` y `version` sigue vigente.
+    async fn transition(
+        &self,
+        draft_id: &str,
+        version: u32,
+        allowed: &[DraftStatus],
+        change: impl FnOnce(&mut Draft),
+    ) -> Result<Draft, AppError> {
+        let current = self.draft(draft_id).await?;
         if current.version != version {
             return Err(conflict());
         }
-        let updated = Draft {
-            body: clean_body(body)?,
-            version: version + 1,
-            updated_at: now_rfc3339(),
-            ..current
-        };
+        if !allowed.contains(&current.status) {
+            return Err(invalid(match current.status {
+                DraftStatus::Published => "Ese comentario ya se publico; no se puede cambiar aqui.",
+                DraftStatus::Unconfirmed => {
+                    "No se confirmo si ese comentario se publico. Publicalo de nuevo para verificarlo en GitHub."
+                }
+                _ => "Ese borrador no admite esta accion en su estado actual.",
+            }));
+        }
+        let mut updated = current;
+        change(&mut updated);
+        updated.version = version + 1;
+        updated.updated_at = now_rfc3339();
         if self.store.replace_draft(&updated, version).await? {
             Ok(updated)
         } else {
@@ -491,10 +594,187 @@ impl App {
         }
     }
 
+    /// Traslada los borradores vigentes al snapshot nuevo del mismo PR. Los que siguen
+    /// sobre el mismo contenido quedan como borrador (sin aprobacion); los demas, obsoletos.
+    /// El original queda en el snapshot anterior como historial.
+    pub async fn carry_drafts(&self, from_id: &str, to_id: &str) -> Result<usize, AppError> {
+        if from_id == to_id {
+            return Ok(0);
+        }
+        let from = self.snapshot(from_id).await?;
+        let to = self.snapshot(to_id).await?;
+        if from.pr != to.pr {
+            return Err(invalid("Los snapshots son de PRs distintos."));
+        }
+        let existing: Vec<String> = self
+            .store
+            .list_drafts(to_id)
+            .await?
+            .into_iter()
+            .filter_map(|d| d.carried_from)
+            .collect();
+        let mut carried = 0;
+        for draft in self.store.list_drafts(from_id).await? {
+            if !matches!(draft.status, DraftStatus::Pending | DraftStatus::Approved)
+                || existing.contains(&draft.id)
+            {
+                continue;
+            }
+            let status = match (&draft.path, draft.line) {
+                (Some(path), Some(line)) => {
+                    let before = reviewlens_review::anchor_text(
+                        &from,
+                        path,
+                        draft.side,
+                        line,
+                        draft.start_line,
+                    );
+                    let after = reviewlens_review::anchor_text(
+                        &to,
+                        path,
+                        draft.side,
+                        line,
+                        draft.start_line,
+                    );
+                    if before.is_some() && before == after {
+                        DraftStatus::Pending
+                    } else {
+                        DraftStatus::Obsolete
+                    }
+                }
+                _ => DraftStatus::Pending,
+            };
+            let now = now_rfc3339();
+            let copy = Draft {
+                id: uuid::Uuid::new_v4().to_string(),
+                snapshot_id: to_id.to_string(),
+                status,
+                version: 1,
+                updated_at: now,
+                remote_url: None,
+                carried_from: Some(draft.id.clone()),
+                ..draft
+            };
+            self.store.insert_draft(&copy).await?;
+            carried += 1;
+        }
+        Ok(carried)
+    }
+
+    /// Vista previa exacta de un comentario individual.
+    pub async fn preview_comment<G: GitHub>(
+        &self,
+        github: &G,
+        draft_id: &str,
+    ) -> Result<CommentPreview, AppError> {
+        let (draft, snapshot, payload) = self.comment_payload(draft_id).await?;
+        Ok(CommentPreview {
+            draft_id: draft.id,
+            repo: snapshot.pr.full_name(),
+            number: snapshot.pr.number,
+            head_sha: snapshot.meta.head_sha.clone(),
+            identity: github.account().await?,
+            payload: payload.json,
+            payload_hash: payload.hash,
+        })
+    }
+
+    async fn comment_payload(
+        &self,
+        draft_id: &str,
+    ) -> Result<(Draft, Snapshot, reviewlens_review::Payload), AppError> {
+        let draft = self.draft(draft_id).await?;
+        if !matches!(
+            draft.status,
+            DraftStatus::Pending | DraftStatus::Approved | DraftStatus::Unconfirmed
+        ) {
+            return Err(invalid(
+                "Ese borrador no se puede publicar en su estado actual.",
+            ));
+        }
+        let snapshot = self.snapshot(&draft.snapshot_id).await?;
+        let payload =
+            reviewlens_review::build_comment_payload(&snapshot, &draft).map_err(|e| invalid(&e))?;
+        Ok((draft, snapshot, payload))
+    }
+
+    /// Publica ahora un comentario confirmado. Nunca reintenta solo: un envio ambiguo
+    /// queda sin confirmar y se reconcilia con GitHub antes de volver a enviarlo.
+    pub async fn publish_comment<G: GitHub + ThreadSource>(
+        &self,
+        github: &G,
+        draft_id: &str,
+        confirmed_hash: &str,
+    ) -> Result<Draft, AppError> {
+        let (draft, snapshot, payload) = self.comment_payload(draft_id).await?;
+        if payload.hash != confirmed_hash {
+            return Err(invalid(
+                "El comentario cambio desde la vista previa. Revisalo de nuevo antes de publicar.",
+            ));
+        }
+        let remote_head = github.head_sha(&snapshot.pr).await?;
+        if remote_head != snapshot.meta.head_sha {
+            return Err(invalid(&format!(
+                "El PR cambio (nuevo commit {}). Actualizalo antes de publicar.",
+                short(&remote_head)
+            )));
+        }
+        let identity = github.account().await?;
+        if draft.status == DraftStatus::Unconfirmed
+            && let Some(found) = find_remote_comment(github, &snapshot.pr, &identity, &draft).await
+        {
+            return self
+                .mark_comment(draft, DraftStatus::Published, found.html_url)
+                .await;
+        }
+        match github.post_comment(&snapshot.pr, &payload.json).await {
+            Ok(created) => {
+                self.mark_comment(draft, DraftStatus::Published, created.html_url)
+                    .await
+            }
+            Err(e) if e.code == ErrorCode::Timeout => {
+                match find_remote_comment(github, &snapshot.pr, &identity, &draft).await {
+                    Some(found) => {
+                        self.mark_comment(draft, DraftStatus::Published, found.html_url)
+                            .await
+                    }
+                    None => {
+                        self.mark_comment(draft, DraftStatus::Unconfirmed, None)
+                            .await
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn mark_comment(
+        &self,
+        draft: Draft,
+        status: DraftStatus,
+        remote_url: Option<String>,
+    ) -> Result<Draft, AppError> {
+        let version = draft.version;
+        let done = Draft {
+            status,
+            remote_url,
+            version: version + 1,
+            updated_at: now_rfc3339(),
+            ..draft
+        };
+        self.store.replace_draft(&done, version).await?;
+        Ok(done)
+    }
+
     pub async fn delete_draft(&self, draft_id: &str) -> Result<(), AppError> {
         let current = self.draft(draft_id).await?;
-        if current.status == DraftStatus::Published {
-            return Err(invalid("Ese comentario ya se publico; borralo en GitHub."));
+        if matches!(
+            current.status,
+            DraftStatus::Published | DraftStatus::Unconfirmed
+        ) {
+            return Err(invalid(
+                "Ese comentario pudo publicarse; revisalo en GitHub.",
+            ));
         }
         self.store.delete_draft(draft_id).await?;
         Ok(())
@@ -502,6 +782,10 @@ impl App {
 
     pub async fn list_drafts(&self, snapshot_id: &str) -> Result<Vec<Draft>, AppError> {
         self.store.list_drafts(snapshot_id).await
+    }
+
+    pub async fn draft_snapshot_id(&self, draft_id: &str) -> Result<String, AppError> {
+        Ok(self.draft(draft_id).await?.snapshot_id)
     }
 
     async fn draft(&self, draft_id: &str) -> Result<Draft, AppError> {
@@ -549,7 +833,7 @@ impl App {
             .list_drafts(&snapshot.id)
             .await?
             .into_iter()
-            .filter(|d| d.status == DraftStatus::Pending)
+            .filter(|d| d.status == DraftStatus::Approved)
             .collect();
         let payload = reviewlens_review::build_payload(snapshot, event, body, &drafts)
             .map_err(|e| invalid(&e))?;
@@ -585,6 +869,18 @@ impl App {
             if pending > 0 {
                 warnings.push(format!("{pending} bloque(s) sin marcar como revisado(s)."));
             }
+        }
+        let unapproved = self
+            .store
+            .list_drafts(snapshot_id)
+            .await?
+            .iter()
+            .filter(|d| d.status == DraftStatus::Pending)
+            .count();
+        if unapproved > 0 {
+            warnings.push(format!(
+                "{unapproved} borrador(es) sin aprobar no se incluyen en esta revision."
+            ));
         }
         if identity.eq_ignore_ascii_case(&snapshot.meta.author) && event != ReviewEvent::Comment {
             warnings.push("GitHub no permite aprobar ni pedir cambios en tu propio PR.".into());
@@ -1373,6 +1669,23 @@ fn conflict() -> AppError {
 
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
+}
+
+/// Comentario ya publicado por `identity` con el mismo anclaje y texto, si existe.
+async fn find_remote_comment<G: ThreadSource>(
+    github: &G,
+    pr: &PrRef,
+    identity: &str,
+    draft: &Draft,
+) -> Option<RemoteComment> {
+    let comments = github.list_review_comments(pr).await.ok()?;
+    comments.into_iter().find(|c| {
+        c.in_reply_to.is_none()
+            && c.author.eq_ignore_ascii_case(identity)
+            && Some(&c.path) == draft.path.as_ref()
+            && c.line == draft.line
+            && c.body.trim() == draft.body.trim()
+    })
 }
 
 /// Busca en GitHub una review con el mismo autor, commit y cuerpo.

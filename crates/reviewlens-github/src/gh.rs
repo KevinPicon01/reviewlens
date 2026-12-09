@@ -173,13 +173,30 @@ impl Gh {
             pr.owner, pr.repo, pr.number
         );
         let payload = serde_json::json!({ "body": body }).to_string();
+        self.post_comment_to(&endpoint, &payload).await
+    }
+
+    /// Comentario individual de revision (`pulls/<n>/comments`), solo tras confirmacion.
+    pub async fn post_comment(&self, pr: &PrRef, payload: &str) -> Result<RemoteComment, AppError> {
+        let endpoint = format!(
+            "repos/{}/{}/pulls/{}/comments",
+            pr.owner, pr.repo, pr.number
+        );
+        self.post_comment_to(&endpoint, payload).await
+    }
+
+    async fn post_comment_to(
+        &self,
+        endpoint: &str,
+        payload: &str,
+    ) -> Result<RemoteComment, AppError> {
         let limits = Limits {
             timeout: Duration::from_secs(60),
             ..Limits::default()
         };
         let (out, token) = self
             .raw(
-                &["api", "--method", "POST", &endpoint, "--input", "-"],
+                &["api", "--method", "POST", endpoint, "--input", "-"],
                 Some(payload.as_bytes()),
                 limits,
             )

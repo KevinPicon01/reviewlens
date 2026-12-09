@@ -43,6 +43,9 @@ impl ThreadSource for FakeThreads {
         self.replies.lock().unwrap().push((id, body.to_string()));
         Ok(comment(3, Some(id), body))
     }
+    async fn post_comment(&self, _pr: &PrRef, _payload: &str) -> Result<RemoteComment, AppError> {
+        unreachable!("no se usa")
+    }
 }
 
 async fn setup() -> (tempfile::TempDir, App, String) {

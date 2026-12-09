@@ -55,6 +55,15 @@ En la pestaña **Borradores** del panel derecho:
 - Crea un comentario **general** o **anclado** a la línea o rango seleccionado. ReviewLens
   valida que el ancla exista en el diff (lado nuevo o anterior, mismo hunk).
 - Edita o borra borradores. Si dos ediciones chocan, la app avisa en vez de sobrescribir.
+- **Aprueba** los borradores que quieras enviar: solo los aprobados entran en la revisión
+  final. Editar un aprobado le retira la aprobación.
+- **Publicar ahora** envía un único comentario anclado, tras mostrar cuenta, repositorio y
+  commit. Si GitHub no responde a tiempo, queda "sin confirmar" y el siguiente intento
+  verifica primero si llegó, para no duplicarlo.
+- **Descartar** lo aparta sin borrarlo; puedes restaurarlo desde el **Historial**.
+- Al pulsar **Actualizar PR**, los borradores pasan al nuevo commit. Si su línea sigue igual,
+  vuelven como borrador (hay que aprobarlos de nuevo); si cambió, quedan **obsoletos** hasta
+  que los reancles a una selección nueva o los descartes.
 - Marca cada bloque con **Marcar como revisado**. "Revisado" significa que tú lo
   inspeccionaste, no que el cambio sea correcto.
 

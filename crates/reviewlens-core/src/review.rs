@@ -9,7 +9,16 @@ use crate::context::Side;
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum DraftStatus {
+    /// Borrador editable; no entra en la revision final hasta aprobarlo.
     Pending,
+    /// Aprobado para enviar: en cola para la revision final o el envio individual.
+    Approved,
+    /// Descartado por la persona; se conserva y puede restaurarse.
+    Discarded,
+    /// Su linea cambio o desaparecio tras un push; requiere reanclaje.
+    Obsolete,
+    /// Un envio individual no pudo confirmarse; se reconcilia antes de reenviar.
+    Unconfirmed,
     Published,
 }
 
@@ -30,6 +39,26 @@ pub struct Draft {
     pub version: u32,
     pub created_at: String,
     pub updated_at: String,
+    /// Enlace al comentario en GitHub cuando se publico de forma individual.
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    /// Borrador del snapshot anterior del que proviene tras un push.
+    #[serde(default)]
+    pub carried_from: Option<String>,
+}
+
+/// Vista previa exacta de un comentario individual.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommentPreview {
+    pub draft_id: String,
+    pub repo: String,
+    pub number: u32,
+    pub head_sha: String,
+    pub identity: String,
+    pub payload: String,
+    pub payload_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

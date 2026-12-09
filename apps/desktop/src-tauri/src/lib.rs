@@ -8,14 +8,15 @@ use std::sync::Mutex;
 use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
+use reviewlens_core::CommentPreview;
 use reviewlens_core::Inbox;
-use reviewlens_core::{RemoteComment, RemoteThread};
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
     Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
     SnapshotSummary, WorkspaceStatus,
 };
+use reviewlens_core::{RemoteComment, RemoteThread};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
 use tauri::ipc::Channel;
@@ -314,6 +315,65 @@ async fn update_draft(
 }
 
 #[tauri::command]
+async fn approve_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.approve_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn discard_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.discard_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn restore_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+) -> Result<Draft, AppError> {
+    app.restore_draft(&draft_id, version).await
+}
+
+#[tauri::command]
+async fn reanchor_draft(
+    app: State<'_, App>,
+    draft_id: String,
+    version: u32,
+    anchor: DraftInput,
+) -> Result<Draft, AppError> {
+    app.reanchor_draft(&draft_id, version, anchor).await
+}
+
+#[tauri::command]
+async fn preview_comment(
+    app: State<'_, App>,
+    draft_id: String,
+) -> Result<CommentPreview, AppError> {
+    let snapshot_id = app.draft_snapshot_id(&draft_id).await?;
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.preview_comment(&gh, &draft_id).await
+}
+
+/// Publica un comentario individual ya confirmado en la vista previa.
+#[tauri::command]
+async fn publish_comment(
+    app: State<'_, App>,
+    draft_id: String,
+    confirmed_hash: String,
+) -> Result<Draft, AppError> {
+    let snapshot_id = app.draft_snapshot_id(&draft_id).await?;
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.publish_comment(&gh, &draft_id, &confirmed_hash).await
+}
+
+#[tauri::command]
 async fn delete_draft(app: State<'_, App>, draft_id: String) -> Result<(), AppError> {
     app.delete_draft(&draft_id).await
 }
@@ -374,8 +434,10 @@ async fn publications(
 async fn refresh_pr(app: State<'_, App>, snapshot_id: String) -> Result<Snapshot, AppError> {
     let current = app.snapshot(&snapshot_id).await?;
     let gh = app.gh_for(&current.pr.owner, &current.pr.repo).await?;
-    let fresh = gh.import(&current.pr).await?;
-    app.register_snapshot(fresh).await
+    let fresh = app.register_snapshot(gh.import(&current.pr).await?).await?;
+    // Los borradores vigentes siguen al PR; los que perdieron su linea quedan obsoletos.
+    app.carry_drafts(&current.id, &fresh.id).await?;
+    Ok(fresh)
 }
 
 #[tauri::command]
@@ -520,6 +582,12 @@ pub fn run() {
             get_health,
             refresh_pr,
             get_inbox,
+            approve_draft,
+            discard_draft,
+            restore_draft,
+            reanchor_draft,
+            preview_comment,
+            publish_comment,
             list_threads,
             reply_thread,
             sync_inbox,

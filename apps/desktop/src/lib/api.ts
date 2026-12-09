@@ -6,6 +6,7 @@ import type { AgentKind } from "../bindings/AgentKind";
 import type { AppError } from "../bindings/AppError";
 import type { BlockReview } from "../bindings/BlockReview";
 import type { BlockState } from "../bindings/BlockState";
+import type { CommentPreview } from "../bindings/CommentPreview";
 import type { Draft } from "../bindings/Draft";
 import type { DraftInput } from "../bindings/DraftInput";
 import type { Publication } from "../bindings/Publication";
@@ -87,6 +88,14 @@ export const reviewApi = {
   updateDraft: (draftId: string, body: string, version: number) =>
     invoke<Draft>("update_draft", { draftId, body, version }),
   deleteDraft: (draftId: string) => invoke<void>("delete_draft", { draftId }),
+  approveDraft: (draftId: string, version: number) => invoke<Draft>("approve_draft", { draftId, version }),
+  discardDraft: (draftId: string, version: number) => invoke<Draft>("discard_draft", { draftId, version }),
+  restoreDraft: (draftId: string, version: number) => invoke<Draft>("restore_draft", { draftId, version }),
+  reanchorDraft: (draftId: string, version: number, anchor: DraftInput) =>
+    invoke<Draft>("reanchor_draft", { draftId, version, anchor }),
+  previewComment: (draftId: string) => invoke<CommentPreview>("preview_comment", { draftId }),
+  publishComment: (draftId: string, confirmedHash: string) =>
+    invoke<Draft>("publish_comment", { draftId, confirmedHash }),
   setBlockState: (snapshotId: string, blockId: string, state: BlockState) =>
     invoke<void>("set_block_state", { snapshotId, blockId, state }),
   blockStates: (snapshotId: string) => invoke<BlockReview[]>("block_states", { snapshotId }),
