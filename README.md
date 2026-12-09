@@ -17,8 +17,8 @@ confirmas.
 - **Comentarios y publicación**: borradores en línea o rango que apruebas antes de
   enviarlos, publicación individual o en una revisión final, vista previa exacta,
   confirmación explícita, verificación del head y sin doble publicación.
-- **Conversaciones**: los hilos que ya existen en GitHub, con navegación al diff y
-  respuesta confirmada.
+- **Conversaciones**: los hilos que ya existen en GitHub, con navegación al diff,
+  respuesta confirmada y opción de resolver o reabrir cada hilo.
 - **Actualizaciones**: "Actualizar PR" crea un snapshot nuevo y la pestaña Delta muestra
   solo lo que cambió desde tu última revisión (con aviso de force-push y rebase); los
   borradores pasan al commit nuevo o quedan obsoletos si su línea cambió.

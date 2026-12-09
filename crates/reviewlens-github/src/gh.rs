@@ -6,7 +6,7 @@ use reviewlens_core::{
     AppError, ErrorCode, GhAccount, PrRef, PullRequestMeta, RemoteReview, Snapshot,
 };
 use reviewlens_core::{InboxItem, InboxScope};
-use reviewlens_core::{RemoteComment, Side};
+use reviewlens_core::{RemoteComment, Side, ThreadState};
 use serde::Deserialize;
 
 use reviewlens_process::exec::{self, CommandOutput, Limits};
@@ -17,6 +17,13 @@ pub const MAX_DIFF_BYTES: usize = 5 * 1024 * 1024;
 
 const PR_FIELDS: &str = "title,body,author,state,isDraft,baseRefName,headRefName,\
 baseRefOid,headRefOid,url,additions,deletions,changedFiles";
+
+const THREAD_STATES_QUERY: &str = "query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) { \
+repository(owner: $owner, name: $repo) { pullRequest(number: $number) { \
+reviewThreads(first: 100, after: $endCursor) { \
+nodes { id isResolved resolvedBy { login } viewerCanResolve viewerCanUnresolve \
+comments(first: 1) { nodes { databaseId } } } \
+pageInfo { hasNextPage endCursor } } } } }";
 
 const INSTALL_HINT: &str = "Instala GitHub CLI (brew install gh) y ejecuta `gh auth login`.";
 
@@ -214,6 +221,127 @@ impl Gh {
                     })
             })
             .collect()
+    }
+
+    /// Estado de resolucion de cada hilo (GraphQL, todas las paginas). Los hilos sin
+    /// comentarios no se pueden enlazar y se omiten.
+    pub async fn thread_states(&self, pr: &PrRef) -> Result<Vec<ThreadState>, AppError> {
+        let query = format!("query={THREAD_STATES_QUERY}");
+        let owner = format!("owner={}", pr.owner);
+        let repo = format!("repo={}", pr.repo);
+        let number = format!("number={}", pr.number);
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            max_stdout: 8 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let out = self
+            .run(
+                &[
+                    "api",
+                    "graphql",
+                    "--paginate",
+                    "-f",
+                    &query,
+                    "-f",
+                    &owner,
+                    "-f",
+                    &repo,
+                    "-F",
+                    &number,
+                    "--jq",
+                    ".data.repository.pullRequest.reviewThreads.nodes[] | {id, isResolved, resolvedBy: .resolvedBy.login, viewerCanResolve, viewerCanUnresolve, rootId: .comments.nodes[0].databaseId}",
+                ],
+                limits,
+            )
+            .await?;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            id: String,
+            is_resolved: bool,
+            resolved_by: Option<String>,
+            viewer_can_resolve: bool,
+            viewer_can_unresolve: bool,
+            root_id: Option<u64>,
+        }
+        let mut states = Vec::new();
+        for line in out.stdout_text().lines().filter(|l| !l.trim().is_empty()) {
+            let row: Row = serde_json::from_str(line).map_err(|e| {
+                AppError::new(
+                    ErrorCode::ParseError,
+                    format!("Estado de hilo ilegible: {e}"),
+                )
+            })?;
+            if let Some(root_id) = row.root_id {
+                states.push(ThreadState {
+                    node_id: row.id,
+                    root_id,
+                    resolved: row.is_resolved,
+                    resolved_by: row.resolved_by,
+                    can_resolve: row.viewer_can_resolve,
+                    can_unresolve: row.viewer_can_unresolve,
+                });
+            }
+        }
+        Ok(states)
+    }
+
+    /// Resuelve (`true`) o reabre (`false`) un hilo. Solo tras confirmacion de la persona.
+    /// Devuelve el estado que informa GitHub.
+    pub async fn set_thread_resolved(
+        &self,
+        node_id: &str,
+        resolved: bool,
+    ) -> Result<bool, AppError> {
+        let valid = !node_id.is_empty()
+            && node_id.len() <= 128
+            && !node_id.starts_with('-')
+            && node_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'='));
+        if !valid {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Identificador de hilo invalido.",
+            ));
+        }
+        let mutation = if resolved {
+            "resolveReviewThread"
+        } else {
+            "unresolveReviewThread"
+        };
+        let query = format!(
+            "query=mutation($threadId: ID!) {{ {mutation}(input: {{threadId: $threadId}}) {{ thread {{ isResolved }} }} }}"
+        );
+        let thread = format!("threadId={node_id}");
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let out = self
+            .run(
+                &[
+                    "api",
+                    "graphql",
+                    "-f",
+                    &query,
+                    "-f",
+                    &thread,
+                    "--jq",
+                    ".data[].thread.isResolved",
+                ],
+                limits,
+            )
+            .await?;
+        match out.stdout_text().trim() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            other => Err(AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de GitHub inesperada al cambiar el hilo: {other}"),
+            )),
+        }
     }
 
     /// Responde un hilo existente. Solo tras confirmacion de la persona.

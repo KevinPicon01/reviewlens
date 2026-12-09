@@ -130,6 +130,15 @@ impl ThreadSource for Fake {
         self.posted.lock().unwrap().push(payload.to_string());
         self.post.lock().unwrap().clone()
     }
+    async fn thread_states(
+        &self,
+        _pr: &PrRef,
+    ) -> Result<Vec<reviewlens_core::ThreadState>, AppError> {
+        Ok(vec![])
+    }
+    async fn set_thread_resolved(&self, _id: &str, _r: bool) -> Result<bool, AppError> {
+        unreachable!("no se usa")
+    }
 }
 
 async fn setup() -> (tempfile::TempDir, App, String) {

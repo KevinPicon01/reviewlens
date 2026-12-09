@@ -68,7 +68,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Bandeja (`gh search prs`) con todas las cuentas de gh, cache local, pestanas, filtros y sincronizacion cada 5 min.
 - [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
 - [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
-- [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff y respuesta confirmada. Pendiente: resolver hilos (GraphQL).
+- [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff, respuesta confirmada y resolver o reabrir (GraphQL), con estado fresco y permisos de la cuenta.
 - [x] R14: borradores con aprobacion, descarte reversible, obsoletos tras un push con reanclaje y publicacion individual con reconciliacion.
 - [x] Estado del espacio de trabajo por snapshot (pestana, bloque, archivo, scroll, seleccion) para retomar la revision.
 - [x] R13: PR dependiente cuando la base es la rama head de otro PR abierto, con SHA y estado desconocido si no se puede comprobar.

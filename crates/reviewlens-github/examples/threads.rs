@@ -1,8 +1,8 @@
 //! Lista los hilos de revision de un PR (solo lectura).
 //!
-//! Uso: cargo run -p reviewlens-github --example threads -- owner repo numero
+//! Uso: cargo run -p reviewlens-github --example threads -- owner repo numero [cuenta]
 
-use reviewlens_core::{PrRef, group_threads};
+use reviewlens_core::{PrRef, apply_thread_states, group_threads};
 use reviewlens_github::Gh;
 
 #[tokio::main(flavor = "current_thread")]
@@ -13,16 +13,27 @@ async fn main() {
         repo: a[1].clone(),
         number: a[2].parse().unwrap(),
     };
-    let gh = Gh::locate().unwrap();
-    let threads = group_threads(gh.list_review_comments(&pr).await.unwrap());
+    let mut gh = Gh::locate().unwrap();
+    if let Some(login) = a.get(3) {
+        gh = gh.with_account(login).unwrap();
+    }
+    let states = gh.thread_states(&pr).await.unwrap();
+    let threads = apply_thread_states(
+        group_threads(gh.list_review_comments(&pr).await.unwrap()),
+        &states,
+    );
     for t in threads {
         println!(
-            "{}:{:?} {:?} outdated={} comentarios={}",
+            "{}:{:?} {:?} outdated={} comentarios={} resuelto={} puede_resolver={} puede_reabrir={} nodo={}",
             t.path,
             t.line,
             t.side,
             t.outdated,
-            t.comments.len()
+            t.comments.len(),
+            t.resolved,
+            t.can_resolve,
+            t.can_unresolve,
+            t.node_id.is_some()
         );
     }
 }

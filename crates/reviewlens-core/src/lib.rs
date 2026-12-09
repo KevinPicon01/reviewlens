@@ -36,5 +36,8 @@ pub use review::{
     BlockReview, BlockState, Draft, DraftInput, DraftStatus, Publication, PublicationStatus,
     RemoteReview, ReviewEvent, ReviewPreview,
 };
-pub use review::{CommentPreview, RemoteComment, RemoteThread, group_threads};
+pub use review::{
+    CommentPreview, RemoteComment, RemoteThread, ThreadList, ThreadState, apply_thread_states,
+    group_threads,
+};
 pub use stack::{ParentPr, StackInfo, StackStatus};

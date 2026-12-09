@@ -108,3 +108,53 @@ async fn lists_prs_by_head_branch() {
     assert!(gh.prs_with_head(&pr(), "--exec=x").await.is_err());
     assert!(gh.prs_with_head(&pr(), "a b").await.is_err());
 }
+
+/// Caso 5: estados por GraphQL paginado, con variables y sin hilos vacios.
+#[tokio::test]
+async fn thread_states_use_paginated_graphql() {
+    let (_d, gh, root) = fake("thread-states");
+    let states = gh.thread_states(&pr()).await.unwrap();
+    let a = args(&root);
+    assert_eq!(&a[..3], &["api", "graphql", "--paginate"], "{a:?}");
+    for v in ["owner=octo", "repo=demo", "number=9"] {
+        assert!(a.contains(&v.to_string()), "{v} en {a:?}");
+    }
+    let query = a.iter().find(|x| x.starts_with("query=")).expect("query");
+    assert!(query.contains("reviewThreads"), "{query}");
+    assert!(query.contains("$endCursor"), "{query}");
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0].node_id, "PRRT_a");
+    assert_eq!(states[0].root_id, 1);
+    assert!(!states[0].resolved && states[0].can_resolve && !states[0].can_unresolve);
+    assert_eq!(states[1].resolved_by.as_deref(), Some("ana"));
+    assert!(states[1].resolved && states[1].can_unresolve);
+}
+
+/// Caso 6: mutacion segun el estado pedido, id como variable.
+#[tokio::test]
+async fn resolve_and_unresolve_use_matching_mutation() {
+    let (_d, gh, root) = fake("resolve-ok");
+    assert!(gh.set_thread_resolved("PRRT_kw-DO_x=", true).await.unwrap());
+    let a = args(&root);
+    assert_eq!(&a[..2], &["api", "graphql"]);
+    assert!(a.contains(&"threadId=PRRT_kw-DO_x=".to_string()), "{a:?}");
+    let query = a.iter().find(|x| x.starts_with("query=")).unwrap();
+    assert!(query.contains("resolveReviewThread") && !query.contains("unresolveReviewThread"));
+
+    let (_d2, gh2, root2) = fake("unresolve-ok");
+    assert!(!gh2.set_thread_resolved("PRRT_b", false).await.unwrap());
+    let a2 = args(&root2);
+    let query2 = a2.iter().find(|x| x.starts_with("query=")).unwrap();
+    assert!(query2.contains("unresolveReviewThread"), "{query2}");
+}
+
+/// Caso 6: id invalido no ejecuta gh.
+#[tokio::test]
+async fn invalid_thread_id_is_rejected_before_gh() {
+    let (_d, gh, root) = fake("resolve-ok");
+    for bad in ["", "PRRT x", "a;b", "$(id)", "-f"] {
+        let err = gh.set_thread_resolved(bad, true).await.unwrap_err();
+        assert_eq!(err.code, reviewlens_core::ErrorCode::InvalidInput, "{bad}");
+    }
+    assert!(!root.join(".args").exists());
+}

@@ -28,7 +28,8 @@ import type { CodeSymbolKind } from "../bindings/CodeSymbolKind";
 import type { SymbolContext } from "../bindings/SymbolContext";
 import type { StackInfo } from "../bindings/StackInfo";
 import type { RemoteComment } from "../bindings/RemoteComment";
-import type { RemoteThread } from "../bindings/RemoteThread";
+import type { ThreadList } from "../bindings/ThreadList";
+import type { ThreadState } from "../bindings/ThreadState";
 import type { RepoAccounts } from "../bindings/RepoAccounts";
 import type { ReviewDelta } from "../bindings/ReviewDelta";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
@@ -139,7 +140,9 @@ export const inboxApi = {
 };
 
 export const threadApi = {
-  list: (snapshotId: string) => invoke<RemoteThread[]>("list_threads", { snapshotId }),
+  list: (snapshotId: string) => invoke<ThreadList>("list_threads", { snapshotId }),
+  setResolved: (snapshotId: string, rootId: number, resolved: boolean) =>
+    invoke<ThreadState>("set_thread_resolved", { snapshotId, rootId, resolved }),
   reply: (snapshotId: string, commentId: number, body: string) =>
     invoke<RemoteComment>("reply_thread", { snapshotId, commentId, body }),
 };

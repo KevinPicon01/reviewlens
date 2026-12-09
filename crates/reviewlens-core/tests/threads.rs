@@ -52,3 +52,47 @@ fn groups_replies_under_roots_in_order() {
         ]
     );
 }
+
+fn st(root: u64, resolved: bool) -> reviewlens_core::ThreadState {
+    reviewlens_core::ThreadState {
+        node_id: format!("PRRT_{root}"),
+        root_id: root,
+        resolved,
+        resolved_by: resolved.then(|| "ana".to_string()),
+        can_resolve: !resolved,
+        can_unresolve: resolved,
+    }
+}
+
+/// Caso 7: estados enlazados por raiz y orden no resueltos, obsoletos, resueltos.
+#[test]
+fn applies_states_and_orders_resolved_last() {
+    let comments = vec![
+        c(1, None, "a.rs", Some(1), "2026-12-01T00:00:00Z"),
+        c(2, None, "b.rs", Some(1), "2026-12-01T00:00:00Z"),
+        c(3, None, "a.rs", None, "2026-12-01T00:00:00Z"),
+        c(4, None, "c.rs", Some(9), "2026-12-01T00:00:00Z"),
+        c(5, None, "a.rs", Some(7), "2026-12-01T00:00:00Z"),
+    ];
+    let states = vec![
+        st(1, true),
+        st(2, false),
+        st(3, false),
+        st(4, true),
+        st(99, false),
+    ];
+    let threads = reviewlens_core::apply_thread_states(group_threads(comments), &states);
+    let order: Vec<u64> = threads.iter().map(|t| t.root_id).collect();
+    assert_eq!(order, vec![5, 2, 3, 1, 4]);
+
+    let one = threads.iter().find(|t| t.root_id == 1).unwrap();
+    assert!(one.resolved);
+    assert_eq!(one.node_id.as_deref(), Some("PRRT_1"));
+    assert_eq!(one.resolved_by.as_deref(), Some("ana"));
+    assert!(one.can_unresolve && !one.can_resolve);
+
+    let without = threads.iter().find(|t| t.root_id == 5).unwrap();
+    assert!(!without.resolved);
+    assert_eq!(without.node_id, None);
+    assert!(!without.can_resolve && !without.can_unresolve);
+}

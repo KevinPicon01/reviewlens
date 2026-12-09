@@ -19,7 +19,7 @@ use reviewlens_core::{
 };
 use reviewlens_core::{CodeSymbolKind, SymbolContext};
 use reviewlens_core::{FindingReview, FindingState};
-use reviewlens_core::{RemoteComment, RemoteThread};
+use reviewlens_core::{RemoteComment, ThreadList, ThreadState};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
 use tauri::ipc::Channel;
@@ -502,12 +502,22 @@ async fn get_stack(app: State<'_, App>, snapshot_id: String) -> Result<StackInfo
 
 /// Hilos de revision existentes en GitHub.
 #[tauri::command]
-async fn list_threads(
-    app: State<'_, App>,
-    snapshot_id: String,
-) -> Result<Vec<RemoteThread>, AppError> {
+async fn list_threads(app: State<'_, App>, snapshot_id: String) -> Result<ThreadList, AppError> {
     let gh = gh_for_snapshot(&app, &snapshot_id).await?;
     app.threads(&gh, &snapshot_id).await
+}
+
+/// Resuelve o reabre un hilo (la interfaz ya pidio confirmacion).
+#[tauri::command]
+async fn set_thread_resolved(
+    app: State<'_, App>,
+    snapshot_id: String,
+    root_id: u64,
+    resolved: bool,
+) -> Result<ThreadState, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.set_thread_resolved(&gh, &snapshot_id, root_id, resolved)
+        .await
 }
 
 /// Responde un hilo existente (la interfaz ya pidio confirmacion).
@@ -636,6 +646,7 @@ pub fn run() {
             publish_comment,
             list_threads,
             reply_thread,
+            set_thread_resolved,
             sync_inbox,
             get_retention_days,
             set_retention_days,

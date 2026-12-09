@@ -24,5 +24,12 @@ case "$(cat "$dir/.mode" 2>/dev/null)" in
     echo '{"id":3,"in_reply_to_id":null,"user":"ana","body":"Viejo","path":"src/b.rs","side":null,"line":null,"start_line":null,"created_at":"2026-11-01T00:00:00Z","html_url":"https://github.com/o/r/pull/1#discussion_r3"}'
     ;;
   reply-ok) echo '{"id":9,"in_reply_to_id":1,"user":{"login":"kevin"},"body":"ok","path":"src/a.rs","side":"RIGHT","line":10,"start_line":null,"created_at":"2026-12-03T00:00:00Z","html_url":"https://github.com/o/r/pull/1#discussion_r9"}' ;;
+  thread-states)
+    echo '{"id":"PRRT_a","isResolved":false,"resolvedBy":null,"viewerCanResolve":true,"viewerCanUnresolve":false,"rootId":1}'
+    echo '{"id":"PRRT_b","isResolved":true,"resolvedBy":"ana","viewerCanResolve":false,"viewerCanUnresolve":true,"rootId":3}'
+    echo '{"id":"PRRT_c","isResolved":false,"resolvedBy":null,"viewerCanResolve":true,"viewerCanUnresolve":false,"rootId":null}'
+    ;;
+  resolve-ok) echo true ;;
+  unresolve-ok) echo false ;;
   list) echo '[{"id": 7, "user": {"login": "ana"}, "commit_id": "c1", "body": "b", "html_url": null}]' ;;
 esac

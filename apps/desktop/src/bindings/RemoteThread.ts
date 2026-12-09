@@ -9,4 +9,12 @@ export type RemoteThread = { rootId: number, path: string, side: Side | null, li
 /**
  * La linea del hilo ya no existe en el diff actual.
  */
-outdated: boolean, comments: Array<RemoteComment>, };
+outdated: boolean, comments: Array<RemoteComment>, 
+/**
+ * Id de nodo GraphQL. `None` si no se pudo leer el estado de resolucion.
+ */
+nodeId: string | null, resolved: boolean, resolvedBy: string | null, 
+/**
+ * La cuenta usada puede resolverlo o reabrirlo.
+ */
+canResolve: boolean, canUnresolve: boolean, };

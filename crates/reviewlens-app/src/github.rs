@@ -4,6 +4,7 @@ use std::future::Future;
 
 use reviewlens_core::ParentPr;
 use reviewlens_core::RemoteComment;
+use reviewlens_core::ThreadState;
 use reviewlens_core::{AppError, GhAccount, InboxItem, InboxScope, PrRef, RemoteReview};
 use reviewlens_github::Gh;
 
@@ -88,6 +89,17 @@ pub trait ThreadSource {
         pr: &PrRef,
         payload: &str,
     ) -> impl Future<Output = Result<RemoteComment, AppError>> + Send;
+    /// Estado de resolucion de los hilos.
+    fn thread_states(
+        &self,
+        pr: &PrRef,
+    ) -> impl Future<Output = Result<Vec<ThreadState>, AppError>> + Send;
+    /// Resuelve o reabre un hilo; devuelve el estado que informa GitHub.
+    fn set_thread_resolved(
+        &self,
+        node_id: &str,
+        resolved: bool,
+    ) -> impl Future<Output = Result<bool, AppError>> + Send;
 }
 
 impl ThreadSource for Gh {
@@ -106,6 +118,14 @@ impl ThreadSource for Gh {
 
     async fn post_comment(&self, pr: &PrRef, payload: &str) -> Result<RemoteComment, AppError> {
         Gh::post_comment(self, pr, payload).await
+    }
+
+    async fn thread_states(&self, pr: &PrRef) -> Result<Vec<ThreadState>, AppError> {
+        Gh::thread_states(self, pr).await
+    }
+
+    async fn set_thread_resolved(&self, node_id: &str, resolved: bool) -> Result<bool, AppError> {
+        Gh::set_thread_resolved(self, node_id, resolved).await
     }
 }
 

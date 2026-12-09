@@ -187,6 +187,65 @@ pub struct RemoteThread {
     /// La linea del hilo ya no existe en el diff actual.
     pub outdated: bool,
     pub comments: Vec<RemoteComment>,
+    /// Id de nodo GraphQL. `None` si no se pudo leer el estado de resolucion.
+    pub node_id: Option<String>,
+    pub resolved: bool,
+    pub resolved_by: Option<String>,
+    /// La cuenta usada puede resolverlo o reabrirlo.
+    pub can_resolve: bool,
+    pub can_unresolve: bool,
+}
+
+/// Estado de resolucion de un hilo en GitHub, enlazado por su comentario raiz.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadState {
+    pub node_id: String,
+    #[ts(type = "number")]
+    pub root_id: u64,
+    pub resolved: bool,
+    pub resolved_by: Option<String>,
+    pub can_resolve: bool,
+    pub can_unresolve: bool,
+}
+
+/// Hilos del PR. `warning` explica por que falta el estado de resolucion, si falta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadList {
+    pub threads: Vec<RemoteThread>,
+    pub warning: Option<String>,
+}
+
+/// Enlaza estados por raiz y ordena: no resueltos vigentes, no resueltos obsoletos, resueltos.
+pub fn apply_thread_states(
+    mut threads: Vec<RemoteThread>,
+    states: &[ThreadState],
+) -> Vec<RemoteThread> {
+    for thread in &mut threads {
+        if let Some(st) = states.iter().find(|s| s.root_id == thread.root_id) {
+            thread.node_id = Some(st.node_id.clone());
+            thread.resolved = st.resolved;
+            thread.resolved_by = st.resolved_by.clone();
+            thread.can_resolve = st.can_resolve;
+            thread.can_unresolve = st.can_unresolve;
+        }
+    }
+    sort_threads(&mut threads);
+    threads
+}
+
+fn sort_threads(threads: &mut [RemoteThread]) {
+    threads.sort_by(|a, b| {
+        a.resolved
+            .cmp(&b.resolved)
+            .then_with(|| a.outdated.cmp(&b.outdated))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.root_id.cmp(&b.root_id))
+    });
 }
 
 /// Agrupa comentarios en hilos: cada respuesta con su raiz, por fecha. Hilos vigentes por
@@ -206,6 +265,11 @@ pub fn group_threads(comments: Vec<RemoteComment>) -> Vec<RemoteThread> {
             start_line: root.start_line,
             outdated: root.line.is_none(),
             comments: vec![root],
+            node_id: None,
+            resolved: false,
+            resolved_by: None,
+            can_resolve: false,
+            can_unresolve: false,
         });
     }
     for reply in replies {
@@ -219,12 +283,6 @@ pub fn group_threads(comments: Vec<RemoteComment>) -> Vec<RemoteThread> {
             .comments
             .sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
     }
-    threads.sort_by(|a, b| {
-        a.outdated
-            .cmp(&b.outdated)
-            .then_with(|| a.path.cmp(&b.path))
-            .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.root_id.cmp(&b.root_id))
-    });
+    sort_threads(&mut threads);
     threads
 }

@@ -87,10 +87,15 @@ del scroll, el panel derecho y la selección donde lo dejaste.
 ## 4b. Conversaciones existentes
 
 La pestaña **Conversaciones** muestra los hilos de revisión que ya existen en GitHub, agrupados
-con sus respuestas. Haz clic en la ubicación para ir a esa línea del diff; los hilos cuya
-línea ya no existe aparecen como obsoletos al final. Para responder, escribe el texto, pulsa
+con sus respuestas. Haz clic en la ubicación para ir a esa línea del diff. Primero aparecen
+los hilos abiertos, luego los obsoletos (su línea ya no existe) y al final los resueltos, que
+se ocultan salvo que marques **Mostrar resueltos**. Para responder, escribe el texto, pulsa
 **Responder** y luego **Confirmar**: antes de enviar se indica con qué cuenta se publicará.
-Resolver hilos se hace por ahora desde el enlace **GitHub** del hilo.
+
+**Resolver** y **Reabrir** también piden confirmación con la cuenta. La app consulta el estado
+actual en GitHub antes de cambiarlo: si el hilo ya estaba en ese estado no hace nada, y si tu
+cuenta no tiene permiso el botón queda deshabilitado con el motivo. Si GitHub no entrega el
+estado de resolución, los hilos se muestran igual con un aviso y sin esos botones.
 
 ## 5. Finalizar y publicar
 

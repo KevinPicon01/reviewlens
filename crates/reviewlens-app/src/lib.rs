@@ -20,7 +20,7 @@ use reviewlens_core::{
 use reviewlens_core::{CodeSymbol, CodeSymbolKind, SymbolContext};
 use reviewlens_core::{FindingReview, FindingState};
 use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
-use reviewlens_core::{RemoteComment, RemoteThread, group_threads};
+use reviewlens_core::{RemoteComment, ThreadList, ThreadState, apply_thread_states, group_threads};
 use reviewlens_core::{StackInfo, StackStatus};
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
@@ -1148,11 +1148,65 @@ impl App {
         &self,
         source: &T,
         snapshot_id: &str,
-    ) -> Result<Vec<RemoteThread>, AppError> {
+    ) -> Result<ThreadList, AppError> {
         let snapshot = self.snapshot(snapshot_id).await?;
-        Ok(group_threads(
-            source.list_review_comments(&snapshot.pr).await?,
-        ))
+        let threads = group_threads(source.list_review_comments(&snapshot.pr).await?);
+        // Sin estado de resolucion la conversacion sigue siendo util: se muestra con aviso.
+        match source.thread_states(&snapshot.pr).await {
+            Ok(states) => Ok(ThreadList {
+                threads: apply_thread_states(threads, &states),
+                warning: None,
+            }),
+            Err(e) => Ok(ThreadList {
+                threads,
+                warning: Some(format!(
+                    "No se pudo leer si los hilos estan resueltos: {}",
+                    e.message
+                )),
+            }),
+        }
+    }
+
+    /// Resuelve o reabre un hilo segun su estado actual en GitHub, no el de la interfaz.
+    /// La interfaz confirma identidad y accion antes de llamar.
+    pub async fn set_thread_resolved<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+        root_id: u64,
+        resolved: bool,
+    ) -> Result<ThreadState, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let states = source.thread_states(&snapshot.pr).await?;
+        let mut state = states
+            .into_iter()
+            .find(|s| s.root_id == root_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    "El hilo ya no existe en GitHub. Recarga las conversaciones.",
+                )
+            })?;
+        if state.resolved == resolved {
+            return Ok(state);
+        }
+        let allowed = if resolved {
+            state.can_resolve
+        } else {
+            state.can_unresolve
+        };
+        if !allowed {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                if resolved {
+                    "Tu cuenta no tiene permiso para resolver este hilo."
+                } else {
+                    "Tu cuenta no tiene permiso para reabrir este hilo."
+                },
+            ));
+        }
+        state.resolved = source.set_thread_resolved(&state.node_id, resolved).await?;
+        Ok(state)
     }
 
     /// Responde un hilo. La interfaz confirma identidad y texto antes de llamar.
