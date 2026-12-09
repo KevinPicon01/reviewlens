@@ -5,6 +5,7 @@ use reviewlens_core::{
     AppError, ErrorCode, GhAccount, PrRef, PullRequestMeta, RemoteReview, Snapshot,
 };
 use reviewlens_core::{InboxItem, InboxScope};
+use reviewlens_core::{RemoteComment, Side};
 use serde::Deserialize;
 
 use reviewlens_process::exec::{self, CommandOutput, Limits};
@@ -119,6 +120,106 @@ impl Gh {
             .run(&["api", "user", "--jq", ".login"], Limits::default())
             .await?;
         Ok(out.stdout_text())
+    }
+
+    /// Comentarios de revision existentes en el PR (todas las paginas).
+    pub async fn list_review_comments(&self, pr: &PrRef) -> Result<Vec<RemoteComment>, AppError> {
+        let endpoint = format!(
+            "repos/{}/{}/pulls/{}/comments?per_page=100",
+            pr.owner, pr.repo, pr.number
+        );
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            max_stdout: 32 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let out = self
+            .run(
+                &[
+                    "api",
+                    "--paginate",
+                    &endpoint,
+                    "--jq",
+                    ".[] | {id, in_reply_to_id, user: .user.login, body, path, side, line, start_line, created_at, html_url}",
+                ],
+                limits,
+            )
+            .await?;
+        out.stdout_text()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str::<GhComment>(line)
+                    .map(GhComment::into_comment)
+                    .map_err(|e| {
+                        AppError::new(
+                            ErrorCode::ParseError,
+                            format!("Comentario de GitHub ilegible: {e}"),
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    /// Responde un hilo existente. Solo tras confirmacion de la persona.
+    pub async fn reply_comment(
+        &self,
+        pr: &PrRef,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<RemoteComment, AppError> {
+        let endpoint = format!(
+            "repos/{}/{}/pulls/{}/comments/{comment_id}/replies",
+            pr.owner, pr.repo, pr.number
+        );
+        let payload = serde_json::json!({ "body": body }).to_string();
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let (out, token) = self
+            .raw(
+                &["api", "--method", "POST", &endpoint, "--input", "-"],
+                Some(payload.as_bytes()),
+                limits,
+            )
+            .await?;
+        if !out.success {
+            let error = classify_failure(&format!("{}\n{}", out.stderr_text(), out.stdout_text()));
+            return Err(redact(error, token.as_deref()));
+        }
+        #[derive(Deserialize)]
+        struct Created {
+            id: u64,
+            in_reply_to_id: Option<u64>,
+            user: GhAuthor,
+            body: String,
+            path: String,
+            side: Option<String>,
+            line: Option<u32>,
+            start_line: Option<u32>,
+            created_at: String,
+            html_url: Option<String>,
+        }
+        let c: Created = serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::new(
+                ErrorCode::ParseError,
+                format!("Respuesta de GitHub ilegible: {e}"),
+            )
+        })?;
+        Ok(GhComment {
+            id: c.id,
+            in_reply_to_id: c.in_reply_to_id,
+            user: c.user.login,
+            body: c.body,
+            path: c.path,
+            side: c.side,
+            line: c.line,
+            start_line: c.start_line,
+            created_at: c.created_at,
+            html_url: c.html_url,
+        }
+        .into_comment())
     }
 
     /// PRs abiertos de un alcance de la bandeja (maximo 100, los mas recientes).
@@ -320,6 +421,46 @@ impl Gh {
             return Err(not_authenticated());
         }
         Ok(token)
+    }
+}
+
+#[derive(Deserialize)]
+struct GhComment {
+    id: u64,
+    in_reply_to_id: Option<u64>,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    path: String,
+    side: Option<String>,
+    line: Option<u32>,
+    start_line: Option<u32>,
+    #[serde(default)]
+    created_at: String,
+    html_url: Option<String>,
+}
+
+impl GhComment {
+    fn into_comment(self) -> RemoteComment {
+        let side = match (self.line, self.side.as_deref()) {
+            (None, _) => None,
+            (Some(_), Some("LEFT")) => Some(Side::Left),
+            (Some(_), _) => Some(Side::Right),
+        };
+        RemoteComment {
+            id: self.id,
+            in_reply_to: self.in_reply_to_id,
+            author: self.user,
+            body: self.body,
+            path: self.path,
+            side,
+            line: self.line,
+            start_line: self.start_line,
+            created_at: self.created_at,
+            html_url: self.html_url,
+        }
     }
 }
 

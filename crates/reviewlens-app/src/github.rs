@@ -2,6 +2,7 @@
 
 use std::future::Future;
 
+use reviewlens_core::RemoteComment;
 use reviewlens_core::{AppError, GhAccount, InboxItem, InboxScope, PrRef, RemoteReview};
 use reviewlens_github::Gh;
 
@@ -65,5 +66,34 @@ impl InboxSource for Gh {
                 .search_prs(scope)
                 .await
         }
+    }
+}
+
+/// Hilos de revision existentes en GitHub.
+pub trait ThreadSource {
+    fn list_review_comments(
+        &self,
+        pr: &PrRef,
+    ) -> impl Future<Output = Result<Vec<RemoteComment>, AppError>> + Send;
+    fn reply_comment(
+        &self,
+        pr: &PrRef,
+        comment_id: u64,
+        body: &str,
+    ) -> impl Future<Output = Result<RemoteComment, AppError>> + Send;
+}
+
+impl ThreadSource for Gh {
+    async fn list_review_comments(&self, pr: &PrRef) -> Result<Vec<RemoteComment>, AppError> {
+        Gh::list_review_comments(self, pr).await
+    }
+
+    async fn reply_comment(
+        &self,
+        pr: &PrRef,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<RemoteComment, AppError> {
+        Gh::reply_comment(self, pr, comment_id, body).await
     }
 }

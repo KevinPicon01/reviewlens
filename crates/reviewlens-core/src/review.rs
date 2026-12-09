@@ -123,3 +123,79 @@ pub struct RemoteReview {
     pub body: String,
     pub html_url: Option<String>,
 }
+
+/// Comentario de revision existente en GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteComment {
+    #[ts(type = "number")]
+    pub id: u64,
+    #[ts(type = "number | null")]
+    pub in_reply_to: Option<u64>,
+    pub author: String,
+    pub body: String,
+    pub path: String,
+    /// `None` cuando el comentario quedo obsoleto (su linea ya no esta en el diff).
+    pub side: Option<Side>,
+    pub line: Option<u32>,
+    pub start_line: Option<u32>,
+    pub created_at: String,
+    pub html_url: Option<String>,
+}
+
+/// Hilo de conversacion: comentario raiz y sus respuestas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteThread {
+    #[ts(type = "number")]
+    pub root_id: u64,
+    pub path: String,
+    pub side: Option<Side>,
+    pub line: Option<u32>,
+    pub start_line: Option<u32>,
+    /// La linea del hilo ya no existe en el diff actual.
+    pub outdated: bool,
+    pub comments: Vec<RemoteComment>,
+}
+
+/// Agrupa comentarios en hilos: cada respuesta con su raiz, por fecha. Hilos vigentes por
+/// ruta y linea; obsoletos al final.
+pub fn group_threads(comments: Vec<RemoteComment>) -> Vec<RemoteThread> {
+    let ids: std::collections::HashSet<u64> = comments.iter().map(|c| c.id).collect();
+    let mut threads: Vec<RemoteThread> = Vec::new();
+    let (roots, replies): (Vec<_>, Vec<_>) = comments
+        .into_iter()
+        .partition(|c| c.in_reply_to.is_none_or(|r| !ids.contains(&r)));
+    for root in roots {
+        threads.push(RemoteThread {
+            root_id: root.id,
+            path: root.path.clone(),
+            side: root.side,
+            line: root.line,
+            start_line: root.start_line,
+            outdated: root.line.is_none(),
+            comments: vec![root],
+        });
+    }
+    for reply in replies {
+        let root = reply.in_reply_to.unwrap_or_default();
+        if let Some(thread) = threads.iter_mut().find(|t| t.root_id == root) {
+            thread.comments.push(reply);
+        }
+    }
+    for thread in &mut threads {
+        thread
+            .comments
+            .sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+    }
+    threads.sort_by(|a, b| {
+        a.outdated
+            .cmp(&b.outdated)
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.root_id.cmp(&b.root_id))
+    });
+    threads
+}

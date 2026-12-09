@@ -3,7 +3,16 @@ import type { RepoAccounts } from "../bindings/RepoAccounts";
 import { accountApi, toAppError } from "../lib/api";
 
 /** Cuenta de gh con la que se importa, actualiza y publica en este repositorio. */
-export function AccountPicker({ owner, repo }: { owner: string; repo: string }) {
+export function AccountPicker({
+  owner,
+  repo,
+  onAccount,
+}: {
+  owner: string;
+  repo: string;
+  /** Cuenta efectiva para publicar: la elegida o la activa de gh. */
+  onAccount?: (login: string | null) => void;
+}) {
   const [data, setData] = useState<RepoAccounts | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -13,6 +22,11 @@ export function AccountPicker({ owner, repo }: { owner: string; repo: string }) 
       .then(setData)
       .catch((e) => setError(toAppError(e).message));
   }, [owner, repo]);
+
+  useEffect(() => {
+    if (!data) return;
+    onAccount?.(data.selected ?? data.accounts.find((a) => a.active)?.login ?? null);
+  }, [data, onAccount]);
 
   if (error) return <span className="text-xs text-red-400" title={error}>gh sin cuentas</span>;
   if (!data || data.accounts.length < 2) return null;

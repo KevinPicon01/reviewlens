@@ -48,15 +48,23 @@ El panel derecho conversa con el agente sobre el PR completo o el bloque abierto
 - **Convertir en borrador**: cualquier respuesta se puede convertir en un borrador de
   comentario editable.
 
-## 4. Comentarios
+## 4. Borradores de comentarios
 
-En la pestaña **Comentarios** del panel derecho:
+En la pestaña **Borradores** del panel derecho:
 
 - Crea un comentario **general** o **anclado** a la línea o rango seleccionado. ReviewLens
   valida que el ancla exista en el diff (lado nuevo o anterior, mismo hunk).
 - Edita o borra borradores. Si dos ediciones chocan, la app avisa en vez de sobrescribir.
 - Marca cada bloque con **Marcar como revisado**. "Revisado" significa que tú lo
   inspeccionaste, no que el cambio sea correcto.
+
+## 4b. Conversaciones existentes
+
+La pestaña **Conversaciones** muestra los hilos de revisión que ya existen en GitHub, agrupados
+con sus respuestas. Haz clic en la ubicación para ir a esa línea del diff; los hilos cuya
+línea ya no existe aparecen como obsoletos al final. Para responder, escribe el texto, pulsa
+**Responder** y luego **Confirmar**: antes de enviar se indica con qué cuenta se publicará.
+Resolver hilos se hace por ahora desde el enlace **GitHub** del hilo.
 
 ## 5. Finalizar y publicar
 

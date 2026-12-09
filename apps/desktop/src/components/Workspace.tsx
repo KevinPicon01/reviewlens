@@ -16,6 +16,7 @@ import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
 import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
 import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
+import { ThreadsPanel } from "./ThreadsPanel";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
@@ -65,7 +66,8 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   }, [snapshot.id]);
 
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [aside, setAside] = useState<"chat" | "drafts">("chat");
+  const [aside, setAside] = useState<"chat" | "drafts" | "threads">("chat");
+  const [account, setAccount] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [prefill, setPrefill] = useState<string | null>(null);
@@ -190,7 +192,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
             {meta.isDraft && " · Draft"} &middot; {meta.state.toLowerCase()}
           </p>
         </div>
-        <AccountPicker owner={pr.owner} repo={pr.repo} />
+        <AccountPicker owner={pr.owner} repo={pr.repo} onAccount={setAccount} />
         <span className="text-xs">
           <span className="text-emerald-400">+{totals.add}</span>{" "}
           <span className="text-red-400">-{totals.del}</span>
@@ -375,7 +377,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
 
         <aside aria-label="Asistente y comentarios" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
           <div role="tablist" className="flex border-b border-zinc-800 text-xs">
-            {(["chat", "drafts"] as const).map((t) => (
+            {(["chat", "drafts", "threads"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -384,7 +386,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                 onClick={() => setAside(t)}
                 className={`flex-1 px-3 py-2 ${aside === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
               >
-                {t === "chat" ? "Chat" : `Comentarios (${pendingDrafts})`}
+                {t === "chat" ? "Chat" : t === "drafts" ? `Borradores (${pendingDrafts})` : "Conversaciones"}
               </button>
             ))}
           </div>
@@ -412,6 +414,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               onPrefillUsed={() => setPrefill(null)}
             />
           </div>
+          {aside === "threads" && <ThreadsPanel snapshotId={snapshot.id} account={account} onGoTo={goTo} />}
         </aside>
       </div>
       {reviewing && (

@@ -9,6 +9,7 @@ use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
 use reviewlens_core::Inbox;
+use reviewlens_core::{RemoteComment, RemoteThread};
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
@@ -394,6 +395,28 @@ async fn mark_snapshot_reviewed(
     app.mark_snapshot_reviewed(&snapshot_id, identity).await
 }
 
+/// Hilos de revision existentes en GitHub.
+#[tauri::command]
+async fn list_threads(
+    app: State<'_, App>,
+    snapshot_id: String,
+) -> Result<Vec<RemoteThread>, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.threads(&gh, &snapshot_id).await
+}
+
+/// Responde un hilo existente (la interfaz ya pidio confirmacion).
+#[tauri::command]
+async fn reply_thread(
+    app: State<'_, App>,
+    snapshot_id: String,
+    comment_id: u64,
+    body: String,
+) -> Result<RemoteComment, AppError> {
+    let gh = gh_for_snapshot(&app, &snapshot_id).await?;
+    app.reply_thread(&gh, &snapshot_id, comment_id, &body).await
+}
+
 async fn gh_for_snapshot(app: &App, snapshot_id: &str) -> Result<Gh, AppError> {
     let snapshot = app.snapshot(snapshot_id).await?;
     app.gh_for(&snapshot.pr.owner, &snapshot.pr.repo).await
@@ -497,6 +520,8 @@ pub fn run() {
             get_health,
             refresh_pr,
             get_inbox,
+            list_threads,
+            reply_thread,
             sync_inbox,
             get_retention_days,
             set_retention_days,

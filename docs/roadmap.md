@@ -64,11 +64,8 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 - [x] Limpieza al iniciar: refs de PRs cerrados hace mas de 30 dias (configurable) y refs huerfanas.
 - [x] Al iniciar, las publicaciones Pendientes pasan a Desconocidas; reintentar el mismo contenido verifica primero en GitHub.
 
-## E5
-
-Hardening y piloto. Ver la especificacion.
-
 ## E5: hardening
 
 - [x] Cuenta de gh por repositorio sin cambiar la activa; respaldo automatico al importar repos privados.
 - [x] Log local (sin contenido ni tokens) para el mantenimiento al iniciar; retencion de refs configurable.
+- [x] R15: hilos existentes en el panel Conversaciones, con navegacion al diff y respuesta confirmada. Pendiente: resolver hilos (GraphQL).

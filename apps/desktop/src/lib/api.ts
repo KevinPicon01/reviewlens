@@ -21,6 +21,8 @@ import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { Checkpoint } from "../bindings/Checkpoint";
 import type { Inbox } from "../bindings/Inbox";
+import type { RemoteComment } from "../bindings/RemoteComment";
+import type { RemoteThread } from "../bindings/RemoteThread";
 import type { RepoAccounts } from "../bindings/RepoAccounts";
 import type { ReviewDelta } from "../bindings/ReviewDelta";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
@@ -115,4 +117,10 @@ export const prefsApi = {
 export const inboxApi = {
   get: () => invoke<Inbox>("get_inbox"),
   sync: () => invoke<Inbox>("sync_inbox"),
+};
+
+export const threadApi = {
+  list: (snapshotId: string) => invoke<RemoteThread[]>("list_threads", { snapshotId }),
+  reply: (snapshotId: string, commentId: number, body: string) =>
+    invoke<RemoteComment>("reply_thread", { snapshotId, commentId, body }),
 };

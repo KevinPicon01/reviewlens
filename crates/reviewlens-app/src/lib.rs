@@ -17,12 +17,13 @@ use reviewlens_core::{
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
+use reviewlens_core::{RemoteComment, RemoteThread, group_threads};
 use reviewlens_git::{GitRepo, ViewLimits};
 use reviewlens_storage::Store;
 
 mod github;
 mod runner;
-pub use github::{GitHub, InboxSource};
+pub use github::{GitHub, InboxSource, ThreadSource};
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
 const AGENT_SETTING: &str = "agent";
@@ -730,6 +731,31 @@ impl App {
         }
         self.store.save_publication(&publication).await?;
         Ok(publication)
+    }
+
+    /// Conversaciones existentes del PR en GitHub, agrupadas en hilos.
+    pub async fn threads<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+    ) -> Result<Vec<RemoteThread>, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        Ok(group_threads(
+            source.list_review_comments(&snapshot.pr).await?,
+        ))
+    }
+
+    /// Responde un hilo. La interfaz confirma identidad y texto antes de llamar.
+    pub async fn reply_thread<T: ThreadSource>(
+        &self,
+        source: &T,
+        snapshot_id: &str,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<RemoteComment, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let body = clean_body(body)?;
+        source.reply_comment(&snapshot.pr, comment_id, &body).await
     }
 
     /// Consulta la bandeja en todas las cuentas de gh y guarda el resultado para usarlo
