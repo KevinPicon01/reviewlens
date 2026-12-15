@@ -12,6 +12,9 @@ versión guardada.
 
 - Pestañas: Todos, Por revisar, Mis PRs, En progreso, Revisados y Cambiaron desde tu
   revisión (GitHub reporta actividad posterior a tu último "revisado hasta aquí").
+- **Por revisar** muestra solo los PRs que te pidieron revisar a ti. Los pedidos a equipos
+  de los que eres parte (por ejemplo, por CODEOWNERS) no aparecen, porque en repos grandes
+  suelen ser decenas que no te tocan.
 - Filtros por repositorio, drafts y bots, y búsqueda por título, autor, repo o `#número`.
 - Cada fila indica por qué aparece y con qué cuenta.
 

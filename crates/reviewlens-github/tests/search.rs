@@ -22,7 +22,8 @@ fn fake(mode: &str) -> (tempfile::TempDir, Gh, PathBuf) {
 async fn search_builds_scoped_query_and_parses_items() {
     let (_d, gh, root) = fake("search");
     for (scope, qualifier) in [
-        (InboxScope::ReviewRequested, "--review-requested=@me"),
+        // Solo pedidos a la persona: `--review-requested` incluye los pedidos a sus equipos.
+        (InboxScope::ReviewRequested, "user-review-requested:@me"),
         (InboxScope::Authored, "--author=@me"),
         (InboxScope::ReviewedBy, "--reviewed-by=@me"),
     ] {
@@ -34,6 +35,10 @@ async fn search_builds_scoped_query_and_parses_items() {
             .collect();
         assert_eq!(&args[..2], ["search", "prs"]);
         assert!(args.contains(&qualifier.to_string()), "{args:?}");
+        assert!(
+            !args.iter().any(|a| a.starts_with("--review-requested")),
+            "{args:?}"
+        );
         assert!(args.contains(&"--state=open".to_string()), "{args:?}");
         assert!(args.contains(&"--limit=100".to_string()), "{args:?}");
         assert_eq!(items.len(), 2);

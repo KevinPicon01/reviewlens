@@ -425,7 +425,8 @@ impl Gh {
     /// PRs abiertos de un alcance de la bandeja (maximo 100, los mas recientes).
     pub async fn search_prs(&self, scope: InboxScope) -> Result<Vec<InboxItem>, AppError> {
         let qualifier = match scope {
-            InboxScope::ReviewRequested => "--review-requested=@me",
+            // Solo pedidos directos: `--review-requested` tambien trae los pedidos a equipos.
+            InboxScope::ReviewRequested => "user-review-requested:@me",
             InboxScope::Authored => "--author=@me",
             InboxScope::ReviewedBy => "--reviewed-by=@me",
         };
