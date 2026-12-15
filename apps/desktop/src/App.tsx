@@ -1,11 +1,47 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { InboxEntry } from "./bindings/InboxEntry";
 import type { Snapshot } from "./bindings/Snapshot";
 import { SetupScreen } from "./components/SetupScreen";
 import { Workspace } from "./components/Workspace";
+import { inboxApi, toAppError } from "./lib/api";
+import { loadVisibility, nextToReview } from "./lib/inbox";
+import { openInboxEntry } from "./lib/openEntry";
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [next, setNext] = useState<InboxEntry | null>(null);
+
+  // Siguiente PR por revisar segun la bandeja guardada (no usa la red).
+  useEffect(() => {
+    setNext(null);
+    if (!snapshot) return;
+    inboxApi
+      .get()
+      .then((inbox) => setNext(nextToReview(inbox.entries, snapshot.pr, loadVisibility())))
+      .catch(() => setNext(null));
+  }, [snapshot?.id]);
 
   if (!snapshot) return <SetupScreen onOpen={setSnapshot} />;
-  return <Workspace snapshot={snapshot} onSnapshot={setSnapshot} onClose={() => setSnapshot(null)} />;
+  const pr = snapshot.pr;
+  return (
+    <Workspace
+      key={`${pr.owner}/${pr.repo}#${pr.number}`}
+      snapshot={snapshot}
+      onSnapshot={setSnapshot}
+      onClose={() => setSnapshot(null)}
+      next={
+        next && {
+          label: `${next.item.repo}#${next.item.number} ${next.item.title}`,
+          open: async () => {
+            try {
+              setSnapshot(await openInboxEntry(next));
+              return null;
+            } catch (e) {
+              return toAppError(e).message;
+            }
+          },
+        }
+      }
+    />
+  );
 }

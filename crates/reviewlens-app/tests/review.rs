@@ -364,6 +364,9 @@ async fn successful_publication() {
             .all(|d| d.status == DraftStatus::Published)
     );
     assert_eq!(app.publications(&id).await.unwrap(), vec![publication]);
+    // Publicar la revision cuenta como revision completa del commit publicado.
+    let checkpoint = app.last_review_checkpoint(&id).await.unwrap().unwrap();
+    assert_eq!(checkpoint.head_sha, HEAD);
 }
 
 // Caso 13

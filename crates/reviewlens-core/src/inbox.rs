@@ -46,6 +46,9 @@ pub struct InboxItem {
     pub is_draft: bool,
     pub state: String,
     pub updated_at: String,
+    /// Commit head remoto. Solo se consulta para PRs con una revision completa.
+    #[serde(default)]
+    pub head_sha: Option<String>,
     pub url: String,
 }
 

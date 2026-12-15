@@ -3,4 +3,8 @@
 /**
  * PR tal como lo devuelve la busqueda de GitHub.
  */
-export type InboxItem = { owner: string, repo: string, number: number, title: string, author: string, authorIsBot: boolean, isDraft: boolean, state: string, updatedAt: string, url: string, };
+export type InboxItem = { owner: string, repo: string, number: number, title: string, author: string, authorIsBot: boolean, isDraft: boolean, state: string, updatedAt: string, 
+/**
+ * Commit head remoto. Solo se consulta para PRs con una revision completa.
+ */
+headSha: string | null, url: string, };

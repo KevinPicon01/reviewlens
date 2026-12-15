@@ -19,6 +19,7 @@ fn item(owner: &str, repo: &str, number: u32, updated_at: &str) -> InboxItem {
         is_draft: false,
         state: "open".into(),
         updated_at: updated_at.into(),
+        head_sha: None,
         url: format!("https://github.com/{owner}/{repo}/pull/{number}"),
     }
 }
@@ -27,6 +28,8 @@ fn item(owner: &str, repo: &str, number: u32, updated_at: &str) -> InboxItem {
 struct FakeSource {
     results: HashMap<(String, InboxScope), Result<Vec<InboxItem>, AppError>>,
     calls: Mutex<Vec<(String, InboxScope)>>,
+    /// Head remoto por numero de PR; ausente = no se pudo leer.
+    heads: HashMap<u32, String>,
 }
 
 impl FakeSource {
@@ -41,7 +44,23 @@ impl FakeSource {
     }
 }
 
+impl FakeSource {
+    fn head(mut self, number: u32, sha: &str) -> Self {
+        self.heads.insert(number, sha.into());
+        self
+    }
+}
+
 impl InboxSource for FakeSource {
+    async fn head_sha(
+        &self,
+        _account: &str,
+        _owner: &str,
+        _repo: &str,
+        number: u32,
+    ) -> Result<Option<String>, AppError> {
+        Ok(self.heads.get(&number).cloned())
+    }
     async fn accounts(&self) -> Result<Vec<GhAccount>, AppError> {
         Ok(vec![
             GhAccount {
@@ -222,4 +241,70 @@ async fn empty_cache_before_first_sync() {
     let inbox = app.inbox().await.unwrap();
     assert!(inbox.entries.is_empty());
     assert_eq!(inbox.synced_at, None);
+}
+
+// El estado revisado depende del commit, no de la fecha: comentar tambien actualiza el PR.
+#[tokio::test]
+async fn reviewed_state_follows_head_commit() {
+    let (_d, app) = app().await;
+    let f = support::fixture();
+    let s = app.register_snapshot(support::snapshot(&f)).await.unwrap();
+    app.mark_snapshot_reviewed(&s.id, None).await.unwrap();
+    let state = |inbox: &reviewlens_core::Inbox| {
+        inbox
+            .entries
+            .iter()
+            .find(|e| e.item.number == 7)
+            .map(|e| e.local_state)
+            .unwrap()
+    };
+    let later = || vec![item("octo", "demo", 7, "2999-01-01T00:00:00Z")];
+
+    // Actualizado despues (por tus propios comentarios) pero en el mismo commit: revisado.
+    let same = FakeSource::default()
+        .with("trabajo", InboxScope::ReviewRequested, Ok(later()))
+        .head(7, &f.head);
+    let inbox = app.sync_inbox(&same, "2999-01-02T00:00:00Z").await.unwrap();
+    assert_eq!(state(&inbox), LocalReviewState::Reviewed);
+    assert_eq!(
+        state(&app.inbox().await.unwrap()),
+        LocalReviewState::Reviewed,
+        "el head queda en la cache"
+    );
+
+    // Commit nuevo: cambio desde tu revision.
+    let pushed = FakeSource::default()
+        .with("trabajo", InboxScope::ReviewRequested, Ok(later()))
+        .head(7, "f00dfacef00dfacef00dfacef00dfacef00dface");
+    let inbox = app
+        .sync_inbox(&pushed, "2999-01-03T00:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(state(&inbox), LocalReviewState::UpdatedSinceReview);
+
+    // Sin poder leer el head: se usa la fecha, como antes.
+    let unknown = FakeSource::default().with("trabajo", InboxScope::ReviewRequested, Ok(later()));
+    let inbox = app
+        .sync_inbox(&unknown, "2999-01-04T00:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(state(&inbox), LocalReviewState::UpdatedSinceReview);
+}
+
+// Solo se consulta el head de los PRs que tienen una revision completa.
+#[tokio::test]
+async fn head_is_only_fetched_for_reviewed_prs() {
+    let (_d, app) = app().await;
+    let source = FakeSource::default()
+        .with(
+            "trabajo",
+            InboxScope::ReviewRequested,
+            Ok(vec![item("octo", "demo", 8, "2026-12-01T00:00:00Z")]),
+        )
+        .head(8, "f00dfacef00dfacef00dfacef00dfacef00dface");
+    let inbox = app
+        .sync_inbox(&source, "2026-12-08T00:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(inbox.entries[0].item.head_sha, None);
 }

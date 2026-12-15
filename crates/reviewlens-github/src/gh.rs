@@ -706,6 +706,7 @@ impl GhSearchItem {
             is_draft: self.is_draft,
             state: self.state,
             updated_at: self.updated_at,
+            head_sha: None,
             url: self.url,
         })
     }

@@ -25,7 +25,13 @@ import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
-type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
+type Props = {
+  snapshot: Snapshot;
+  onSnapshot: (snapshot: Snapshot) => void;
+  onClose: () => void;
+  /** Siguiente PR por revisar de la bandeja; `open` devuelve un error o null. */
+  next: { label: string; open: () => Promise<string | null> } | null;
+};
 
 const STATUS_LABEL: Record<FileStatus, string> = {
   added: "Nuevo",
@@ -47,7 +53,20 @@ export function displayPath(file: FileChange): string {
   return file.newPath ?? file.oldPath ?? "";
 }
 
-export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
+export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
+  const [goingNext, setGoingNext] = useState(false);
+  const [nextError, setNextError] = useState<string | null>(null);
+  const goNext = async () => {
+    if (!next) return;
+    setGoingNext(true);
+    setNextError(null);
+    const error = await next.open();
+    // Si abrio, este componente se desmonta; si fallo, se muestra el motivo.
+    if (error) {
+      setNextError(error);
+      setGoingNext(false);
+    }
+  };
   const { meta, pr, files } = snapshot;
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<DiffMode>("unified");
@@ -245,6 +264,17 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         >
           &larr; Otro PR
         </button>
+        {next && (
+          <button
+            type="button"
+            onClick={goNext}
+            disabled={goingNext}
+            title={`Siguiente por revisar: ${next.label}`}
+            className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {goingNext ? "Abriendo..." : "Siguiente PR \u2192"}
+          </button>
+        )}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold" title={meta.title}>
             {meta.title}
@@ -323,6 +353,11 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </button>
       </header>
 
+      {nextError && (
+        <p role="alert" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-red-400">
+          No se pudo abrir el siguiente PR: {nextError}
+        </p>
+      )}
       {refreshNote && (
         <p role="status" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-zinc-300">
           {refreshNote}

@@ -4,8 +4,9 @@ import type { InboxEntry } from "../bindings/InboxEntry";
 import type { InboxScope } from "../bindings/InboxScope";
 import type { LocalReviewState } from "../bindings/LocalReviewState";
 import type { Snapshot } from "../bindings/Snapshot";
-import { api, inboxApi, toAppError } from "../lib/api";
-import { type InboxFilters, TABS, filterInbox, repoOptions, tabCount } from "../lib/inbox";
+import { inboxApi, toAppError } from "../lib/api";
+import { type InboxFilters, TABS, filterInbox, loadVisibility, repoOptions, saveVisibility, tabCount } from "../lib/inbox";
+import { openInboxEntry } from "../lib/openEntry";
 
 const SYNC_EVERY_MS = 5 * 60 * 1000;
 const FOCUS_MIN_MS = 60 * 1000;
@@ -40,13 +41,16 @@ export function InboxPanel({ ready, onOpen }: { ready: boolean; onOpen: (snapsho
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
-  const [filters, setFilters] = useState<InboxFilters>({
+  const [filters, setFilters] = useState<InboxFilters>(() => ({
     tab: "toReview",
     repo: "",
     query: "",
-    hideDrafts: false,
-    hideBots: true,
-  });
+    ...loadVisibility(),
+  }));
+  useEffect(() => saveVisibility({ hideDrafts: filters.hideDrafts, hideBots: filters.hideBots }), [
+    filters.hideDrafts,
+    filters.hideBots,
+  ]);
   const lastSync = useRef(0);
 
   const sync = useCallback(async () => {
@@ -96,14 +100,9 @@ export function InboxPanel({ ready, onOpen }: { ready: boolean; onOpen: (snapsho
     setOpening(entry.item.url);
     setError(null);
     try {
-      onOpen(await api.importPr(entry.item.url));
+      onOpen(await openInboxEntry(entry));
     } catch (e) {
-      // Sin red: se abre la ultima version guardada, si existe.
-      if (entry.snapshotId) {
-        onOpen(await api.openSnapshot(entry.snapshotId));
-      } else {
-        setError(toAppError(e).message);
-      }
+      setError(toAppError(e).message);
     } finally {
       setOpening(null);
     }

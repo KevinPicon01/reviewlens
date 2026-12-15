@@ -1056,6 +1056,8 @@ impl App {
     ) -> Result<Publication, AppError> {
         publication.status = PublicationStatus::Published;
         publication.remote_id = Some(review.id);
+        // Publicar la revision final cuenta como revision completa de este commit.
+        self.mark_snapshot_reviewed(&snapshot.id, None).await?;
         publication.html_url = review.html_url;
         for draft in drafts {
             let version = draft.version;
@@ -1280,6 +1282,21 @@ impl App {
                 .sort_by_key(|r| InboxScope::ALL.iter().position(|a| a == r));
         }
         found.sort_by(|a, b| b.item.updated_at.cmp(&a.item.updated_at));
+        // El head solo importa para comparar con una revision completa: se consulta solo ahi.
+        for entry in &mut found {
+            let pr = PrRef {
+                owner: entry.item.owner.clone(),
+                repo: entry.item.repo.clone(),
+                number: entry.item.number,
+            };
+            if self.store.latest_checkpoint(&pr).await?.is_some() {
+                entry.item.head_sha = source
+                    .head_sha(&entry.account, &pr.owner, &pr.repo, pr.number)
+                    .await
+                    .ok()
+                    .flatten();
+            }
+        }
         let cache = CachedInbox {
             entries: found,
             synced_at: Some(now.to_string()),
@@ -1320,10 +1337,16 @@ impl App {
                     };
                     match self.store.latest_checkpoint(&pr).await? {
                         None => LocalReviewState::InProgress,
-                        Some(cp) if is_after(&item.updated_at, &cp.reviewed_at) => {
-                            LocalReviewState::UpdatedSinceReview
-                        }
-                        Some(_) => LocalReviewState::Reviewed,
+                        // Con el head remoto se compara el commit: tus propios comentarios
+                        // tambien cambian la fecha de actualizacion del PR.
+                        Some(cp) => match &item.head_sha {
+                            Some(head) if *head == cp.head_sha => LocalReviewState::Reviewed,
+                            Some(_) => LocalReviewState::UpdatedSinceReview,
+                            None if is_after(&item.updated_at, &cp.reviewed_at) => {
+                                LocalReviewState::UpdatedSinceReview
+                            }
+                            None => LocalReviewState::Reviewed,
+                        },
                     }
                 }
             };
@@ -1575,6 +1598,15 @@ impl App {
         );
         self.store.save_snapshot(&mut snapshot).await?;
         Ok(snapshot)
+    }
+
+    /// Ultima revision completa del PR de este snapshot, si existe.
+    pub async fn last_review_checkpoint(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<Option<Checkpoint>, AppError> {
+        let snapshot = self.snapshot(snapshot_id).await?;
+        self.store.latest_checkpoint(&snapshot.pr).await
     }
 
     /// Marca el snapshot como revisado por completo (solo por accion explicita) y libera

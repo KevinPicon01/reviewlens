@@ -48,6 +48,14 @@ pub trait InboxSource {
         account: &GhAccount,
         scope: InboxScope,
     ) -> impl Future<Output = Result<Vec<InboxItem>, AppError>> + Send;
+    /// Commit head actual del PR, leido con la cuenta indicada. `None` si no se pudo saber.
+    fn head_sha(
+        &self,
+        account: &str,
+        owner: &str,
+        repo: &str,
+        number: u32,
+    ) -> impl Future<Output = Result<Option<String>, AppError>> + Send;
 }
 
 impl InboxSource for Gh {
@@ -68,6 +76,22 @@ impl InboxSource for Gh {
                 .search_prs(scope)
                 .await
         }
+    }
+
+    async fn head_sha(
+        &self,
+        account: &str,
+        owner: &str,
+        repo: &str,
+        number: u32,
+    ) -> Result<Option<String>, AppError> {
+        let pr = PrRef {
+            owner: owner.into(),
+            repo: repo.into(),
+            number,
+        };
+        let gh = self.clone().with_account(account)?;
+        Ok(Some(gh.pr_meta(&pr).await?.head_sha))
     }
 }
 
