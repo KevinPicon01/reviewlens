@@ -111,22 +111,121 @@ pub async fn probe_all() -> Vec<AgentInfo> {
     out
 }
 
-/// Comando fijo de una accion de la configuracion guiada. `None` si no aplica, por ejemplo
-/// un agente sin adaptador.
+/// Sistema donde corre la app, para elegir los comandos de instalacion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Macos,
+    /// Linux con el gestor de paquetes detectado, si es uno conocido.
+    Linux(Option<PackageManager>),
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageManager {
+    Apt,
+    Dnf,
+    Pacman,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "linux") {
+            let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+            Self::Linux(parse_os_release(&text))
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Gestor de paquetes segun `ID` e `ID_LIKE` de /etc/os-release.
+pub fn parse_os_release(text: &str) -> Option<PackageManager> {
+    let ids: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
+        .flat_map(|v| {
+            v.trim_matches('"')
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let has = |names: &[&str]| ids.iter().any(|id| names.contains(&id.as_str()));
+    if has(&["debian", "ubuntu"]) {
+        Some(PackageManager::Apt)
+    } else if has(&["fedora", "rhel", "centos"]) {
+        Some(PackageManager::Dnf)
+    } else if has(&["arch"]) {
+        Some(PackageManager::Pacman)
+    } else {
+        None
+    }
+}
+
+/// Comando fijo de una accion en este equipo.
 pub fn setup_command(action: SetupAction) -> Option<String> {
+    setup_command_for(action, Platform::current())
+}
+
+/// Comando fijo de una accion de la configuracion guiada. `None` si no aplica: un agente
+/// sin adaptador o una distro sin gestor de paquetes conocido.
+pub fn setup_command_for(action: SetupAction, platform: Platform) -> Option<String> {
     let agent = |kind: AgentKind| spec(kind).filter(|s| s.supported);
+    let package = |name_apt: &str, name_pacman: &str| match platform {
+        Platform::Macos => None,
+        Platform::Linux(Some(PackageManager::Apt)) => {
+            Some(format!("sudo apt install -y {name_apt}"))
+        }
+        Platform::Linux(Some(PackageManager::Dnf)) => {
+            Some(format!("sudo dnf install -y {name_apt}"))
+        }
+        Platform::Linux(Some(PackageManager::Pacman)) => {
+            Some(format!("sudo pacman -S --noconfirm {name_pacman}"))
+        }
+        Platform::Linux(None) | Platform::Other => None,
+    };
     match action {
-        SetupAction::GhInstall => Some("brew install gh".into()),
+        SetupAction::GhInstall if platform == Platform::Macos => Some("brew install gh".into()),
+        SetupAction::GhInstall => package("gh", "github-cli"),
+        SetupAction::GitInstall if platform == Platform::Macos => {
+            Some("xcode-select --install".into())
+        }
+        SetupAction::GitInstall => package("git", "git"),
         SetupAction::GhLogin => {
             Some("gh auth login --hostname github.com --git-protocol https --web".into())
         }
-        SetupAction::GitInstall => Some("xcode-select --install".into()),
         SetupAction::AgentInstall { agent: kind } => agent(kind).map(|s| s.install_command.into()),
         SetupAction::AgentLogin { agent: kind } => agent(kind).map(|s| s.login_command.into()),
     }
 }
 
-/// AppleScript que abre la Terminal y ejecuta el comando. Solo recibe comandos del catalogo.
-pub fn terminal_script(command: &str) -> String {
-    format!("tell application \"Terminal\"\nactivate\ndo script \"{command}\"\nend tell")
+/// Programas que pueden abrir una terminal con el comando, en orden de preferencia. El
+/// comando viene del catalogo y va como un solo argumento de `sh -c`.
+pub fn terminal_launchers(platform: Platform, command: &str) -> Vec<(String, Vec<String>)> {
+    if platform == Platform::Macos {
+        let script =
+            format!("tell application \"Terminal\"\nactivate\ndo script \"{command}\"\nend tell");
+        return vec![("/usr/bin/osascript".into(), vec!["-e".into(), script])];
+    }
+    let body = format!(
+        "{command}; echo; echo 'Listo. Vuelve a ReviewLens; puedes cerrar esta ventana.'; read _"
+    );
+    let shell = |prefix: &[&str]| -> Vec<String> {
+        prefix
+            .iter()
+            .map(|s| s.to_string())
+            .chain(["sh".to_string(), "-c".to_string(), body.clone()])
+            .collect()
+    };
+    vec![
+        ("x-terminal-emulator".into(), shell(&["-e"])),
+        ("gnome-terminal".into(), shell(&["--"])),
+        ("konsole".into(), shell(&["-e"])),
+        ("xfce4-terminal".into(), shell(&["-x"])),
+        ("kitty".into(), shell(&[])),
+        ("alacritty".into(), shell(&["-e"])),
+        ("xterm".into(), shell(&["-e"])),
+    ]
 }

@@ -112,10 +112,10 @@ function StepDetail({
           title="Git"
           done={step.done}
           doneText={health.git.version ?? "Git esta instalado."}
-          intro="ReviewLens usa git para leer el codigo del PR. En macOS viene con las herramientas de linea de comandos de Xcode."
+          intro="ReviewLens usa git para leer el codigo del PR."
           action={{ kind: "gitInstall" }}
-          actionLabel="Instalar herramientas de Xcode"
-          after="Se abre un instalador de Apple. Aceptalo y espera a que termine (unos minutos)."
+          actionLabel="Instalar git"
+          after="Sigue las instrucciones de la Terminal (en macOS se abre un instalador de Apple; en Linux te pide tu contrasena) y espera a que termine."
           detail={health.git.detail}
           checking={checking}
           onRecheck={onRecheck}
@@ -129,8 +129,8 @@ function StepDetail({
           doneText={health.gh.version ?? "gh esta instalado."}
           intro="gh es la herramienta oficial de GitHub. ReviewLens la usa para leer PRs y publicar tus comentarios con tu cuenta."
           action={{ kind: "ghInstall" }}
-          actionLabel="Instalar con Homebrew"
-          after="Si la Terminal dice que no encuentra brew, instala Homebrew desde brew.sh y vuelve a intentarlo."
+          actionLabel="Instalar GitHub CLI"
+          after="En macOS necesita Homebrew (brew.sh). En Linux usa el gestor de paquetes de tu distro y te pide tu contrasena. Si tu distro no trae gh, sigue github.com/cli/cli#installation."
           detail={health.gh.detail}
           checking={checking}
           onRecheck={onRecheck}
@@ -218,6 +218,15 @@ function TerminalAction({
 }) {
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [command, setCommand] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    api
+      .setupCommandText(action)
+      .then(setCommand)
+      .catch(() => setCommand(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(action)]);
 
   const open = async () => {
     setError(null);
@@ -229,9 +238,32 @@ function TerminalAction({
     }
   };
 
+  if (command === null) {
+    return (
+      <div className="space-y-3">
+        {detail && <p className="text-sm text-amber-300">{detail}</p>}
+        <p className="text-sm text-zinc-300">
+          En tu sistema este paso no tiene un comando automatico. Instalalo como indica la guia de instalacion y luego
+          verifica.
+        </p>
+        <button
+          type="button"
+          onClick={onRecheck}
+          disabled={checking}
+          className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+        >
+          {checking ? "Verificando..." : "Ya lo hice, verificar"}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       {detail && <p className="text-sm text-amber-300">{detail}</p>}
+      {command && (
+        <code className="block rounded-lg bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-300">$ {command}</code>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -313,7 +345,7 @@ function AgentStep({ health, checking, onRecheck }: { health: HealthReport; chec
             key={`install-${agent.kind}`}
             action={{ kind: "agentInstall", agent: agent.kind }}
             label={`Instalar ${agent.name}`}
-            after="Necesita Node.js. Si la Terminal dice que no encuentra npm, instala Node.js con `brew install node` y vuelve a intentarlo."
+            after="Necesita Node.js 18 o superior. Si la Terminal dice que no encuentra npm, instala Node.js (brew install node en macOS, o el gestor de tu distro) y vuelve a intentarlo."
             detail={agent.tool.found ? agent.tool.detail : null}
             checking={checking}
             onRecheck={onRecheck}

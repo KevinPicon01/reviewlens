@@ -52,6 +52,7 @@ export const api = {
   setAgent: (kind: AgentKind) => invoke<void>("set_agent", { kind }),
   openAgentLogin: (kind: AgentKind) => invoke<void>("open_agent_login", { kind }),
   openSetupTerminal: (action: SetupAction) => invoke<void>("open_setup_terminal", { action }),
+  setupCommandText: (action: SetupAction) => invoke<string | null>("setup_command_text", { action }),
   importPr: (url: string) => invoke<Snapshot>("import_pr", { url }),
   listRecent: () => invoke<SnapshotSummary[]>("list_recent"),
   openSnapshot: (id: string) => invoke<Snapshot>("open_snapshot", { id }),

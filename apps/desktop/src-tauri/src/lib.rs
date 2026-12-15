@@ -76,30 +76,52 @@ async fn open_setup_terminal(action: SetupAction) -> Result<(), AppError> {
     open_in_terminal(action).await
 }
 
+/// Comando exacto de un paso, para mostrarlo antes de abrir la Terminal.
+#[tauri::command]
+fn setup_command_text(action: SetupAction) -> Option<String> {
+    catalog::setup_command(action)
+}
+
 async fn open_in_terminal(action: SetupAction) -> Result<(), AppError> {
-    let command = catalog::setup_command(action)
-        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Este paso no aplica."))?;
-    if !cfg!(target_os = "macos") {
-        return Err(AppError::new(
+    let command = catalog::setup_command(action).ok_or_else(|| {
+        AppError::new(
             ErrorCode::InvalidInput,
-            format!("Abre una terminal y ejecuta: {command}"),
-        ));
-    }
-    let script = catalog::terminal_script(&command);
-    let out = exec::run(
-        Path::new("/usr/bin/osascript"),
-        &["-e", &script],
-        exec::Limits::default(),
-    )
-    .await?;
-    if out.success {
-        Ok(())
-    } else {
-        Err(AppError::new(
+            "Este paso no tiene un comando automatico en tu sistema. Sigue la guia de instalacion.",
+        )
+    })?;
+    let platform = catalog::Platform::current();
+    let manual = || {
+        AppError::new(
             ErrorCode::ExternalCommandFailed,
-            format!("No se pudo abrir la Terminal. Ejecuta manualmente: {command}"),
-        ))
+            format!("No se pudo abrir una terminal. Ejecuta manualmente: {command}"),
+        )
+    };
+    if platform == catalog::Platform::Macos {
+        let (program, args) = catalog::terminal_launchers(platform, &command)
+            .into_iter()
+            .next()
+            .ok_or_else(manual)?;
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = exec::run(Path::new(&program), &args, exec::Limits::default()).await?;
+        return if out.success { Ok(()) } else { Err(manual()) };
     }
+    // Linux: la primera terminal instalada. No se espera a que se cierre la ventana.
+    for (program, args) in catalog::terminal_launchers(platform, &command) {
+        let Some(path) = tools::resolve(&program) else {
+            continue;
+        };
+        if std::process::Command::new(path)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(manual())
 }
 
 /// Importa un PR por URL, lo guarda como snapshot y lo devuelve.
@@ -725,6 +747,7 @@ pub fn run() {
             set_agent,
             open_agent_login,
             open_setup_terminal,
+            setup_command_text,
             agent_setup_help,
             cancel_agent_setup_help,
             import_pr,

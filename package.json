@@ -6,7 +6,8 @@
     "build": "pnpm --filter desktop tauri build",
     "typecheck": "pnpm --filter desktop typecheck",
     "bindings": "cargo test -p reviewlens-core export_bindings",
-    "release:mac": "scripts/release-mac.sh"
+    "release:mac": "scripts/release-mac.sh",
+    "release:linux": "scripts/release-linux.sh"
   },
   "packageManager": "pnpm@12.26.0"
 }

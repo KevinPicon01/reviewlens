@@ -33,9 +33,13 @@ const INSTALL_HINT: &str = "Instala Codex CLI (npm install -g @openai/codex) y v
 
 const PROFILE: &str = "reviewlens";
 
-/// Lectura del directorio de trabajo y lo minimo de macOS; `/tmp` bloqueado aunque el
-/// minimo de la plataforma lo incluya.
+/// Lectura del directorio de trabajo y lo minimo del sistema; `/tmp` bloqueado aunque el
+/// minimo de la plataforma lo incluya. En macOS `/tmp` es un enlace a `/private/tmp`.
+#[cfg(target_os = "macos")]
 const FILESYSTEM: &str = r#"{":minimal"="read",":workspace_roots"="read",":tmpdir"="none","/tmp"="none","/private/tmp"="none"}"#;
+#[cfg(not(target_os = "macos"))]
+const FILESYSTEM: &str =
+    r#"{":minimal"="read",":workspace_roots"="read",":tmpdir"="none","/tmp"="none"}"#;
 
 const DISABLED_FEATURES: &[&str] = &[
     "apps",
