@@ -108,9 +108,10 @@ En la pestaña **Borradores** del panel derecho:
   verifica primero si llegó, para no duplicarlo.
 - **Descartar** lo aparta sin borrarlo; puedes restaurarlo desde el **Historial**.
 - Al pulsar **Actualizar PR**, los borradores pasan al nuevo commit. Si su línea sigue igual,
-  vuelven como borrador (hay que aprobarlos de nuevo); si cambió, quedan **obsoletos** hasta
+  vuelven como borrador (se incluyen de nuevo al finalizar); si cambió, quedan **obsoletos** hasta
   que los reancles a una selección nueva o los descartes.
-- Marca cada bloque con **Marcar como revisado**. "Revisado" significa que tú lo
+- Un bloque queda **revisado** solo al guardar un comentario mientras lo tienes abierto; si no
+  comentas, márcalo con **Marcar como revisado**. "Revisado" significa que tú lo
   inspeccionaste, no que el cambio sea correcto.
 
 Al volver a abrir un PR, ReviewLens recuerda la pestaña, el bloque o archivo, la posición

@@ -21,6 +21,7 @@ export function DraftsPanel({
   snapshotId,
   drafts,
   onChange,
+  onCreated,
   selection,
   prefill,
   onPrefillUsed,
@@ -28,6 +29,8 @@ export function DraftsPanel({
   snapshotId: string;
   drafts: Draft[];
   onChange: () => void;
+  /** Se llama tras crear un borrador nuevo. */
+  onCreated?: () => void;
   selection: Selection | null;
   prefill: string | null;
   onPrefillUsed: () => void;
@@ -66,7 +69,10 @@ export function DraftsPanel({
           body,
         }
       : { path: null, side: "RIGHT" as const, line: null, startLine: null, body };
-    if (await run(() => reviewApi.createDraft(snapshotId, input))) setBody("");
+    if (await run(() => reviewApi.createDraft(snapshotId, input))) {
+      setBody("");
+      onCreated?.();
+    }
   };
 
   const active = drafts.filter((d) => isActive(d.status));

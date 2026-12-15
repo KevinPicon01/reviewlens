@@ -265,8 +265,8 @@ export function BlockView({
   onSelectLine,
   reviewed,
   onToggleReviewed,
+  onCommented,
   drafts,
-  onDraftsChanged,
   onNextBlock,
 }: {
   analysis: Analysis;
@@ -279,8 +279,9 @@ export function BlockView({
   onSelectLine: (path: string, side: Side, line: number, extend: boolean) => void;
   reviewed: boolean;
   onToggleReviewed: () => void;
+  /** Tras guardar un comentario desde el bloque; lo marca revisado. */
+  onCommented: () => void;
   drafts: Draft[];
-  onDraftsChanged: () => void;
   /** Pasa al bloque siguiente; `null` en el ultimo. */
   onNextBlock: (() => void) | null;
 }) {
@@ -312,7 +313,7 @@ export function BlockView({
     snapshotId: snapshot.id,
     files: snapshot.files,
     drafts,
-    onDraftsChanged,
+    onDraftsChanged: onCommented,
     onOpenInDiff: onEvidence,
   };
 
@@ -326,7 +327,7 @@ export function BlockView({
             type="button"
             onClick={onToggleReviewed}
             aria-pressed={reviewed}
-            title="Revisado significa inspeccionado por ti, no que el cambio sea correcto."
+            title="Revisado significa inspeccionado por ti, no que el cambio sea correcto. Se marca solo al comentar en el bloque."
             className={`shrink-0 rounded border px-2 py-0.5 text-xs ${
               reviewed ? "border-emerald-700 text-emerald-300" : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"
             }`}
@@ -385,7 +386,7 @@ export function BlockView({
               question={q}
               snapshotId={snapshot.id}
               selection={selection}
-              onDraftsChanged={onDraftsChanged}
+              onDraftsChanged={onCommented}
             />
           ))}
         </section>

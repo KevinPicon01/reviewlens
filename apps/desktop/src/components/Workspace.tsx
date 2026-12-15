@@ -1,3 +1,4 @@
+import { blockToMarkAfterComment } from "../lib/autoReview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -145,6 +146,12 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const toggleReviewed = async (blockId: string) => {
     const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
     await reviewApi.setBlockState(snapshot.id, blockId, next).catch(() => undefined);
+    loadReview();
+  };
+  // Comentar con un bloque abierto cuenta como haberlo revisado.
+  const onCommented = async () => {
+    const target = blockToMarkAfterComment(tab === "blocks" && block ? block.id : null, reviewed);
+    if (target) await reviewApi.setBlockState(snapshot.id, target, "reviewed").catch(() => undefined);
     loadReview();
   };
   const refresh = async () => {
@@ -434,8 +441,8 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   onSelectLine={selectLine}
                   reviewed={reviewed.has(block.id)}
                   onToggleReviewed={() => toggleReviewed(block.id)}
+                  onCommented={onCommented}
                   drafts={drafts}
-                  onDraftsChanged={loadReview}
                   onNextBlock={
                     selectedBlock < analysis.blocks.length - 1 ? () => setSelectedBlock(selectedBlock + 1) : null
                   }
@@ -499,6 +506,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               snapshotId={snapshot.id}
               drafts={drafts}
               onChange={loadReview}
+              onCreated={onCommented}
               selection={selection}
               prefill={prefill}
               onPrefillUsed={() => setPrefill(null)}
