@@ -1,9 +1,10 @@
-//! Adaptador de Claude Code al contrato de lotes del analisis.
+//! Adaptador del agente local al contrato de lotes del analisis y al chat.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use reviewlens_agents::claude_code::{ClaudeCode, RunRequest};
+use reviewlens_agents::claude_code::RunRequest;
+use reviewlens_agents::local::LocalAgent;
 use reviewlens_analysis::BatchRunner;
 use reviewlens_core::{AgentEvent, AppError, ErrorCode};
 use serde_json::Value;
@@ -13,15 +14,15 @@ use tokio_util::sync::CancellationToken;
 pub const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub struct ClaudeRunner {
-    agent: ClaudeCode,
+    agent: LocalAgent,
     workdir: PathBuf,
     cancel: CancellationToken,
 }
 
 impl ClaudeRunner {
-    pub fn new(agent: ClaudeCode, workdir: PathBuf, cancel: CancellationToken) -> Self {
+    pub fn new(agent: impl Into<LocalAgent>, workdir: PathBuf, cancel: CancellationToken) -> Self {
         Self {
-            agent,
+            agent: agent.into(),
             workdir,
             cancel,
         }
@@ -30,7 +31,7 @@ impl ClaudeRunner {
 
 impl BatchRunner for ClaudeRunner {
     fn adapter(&self) -> &str {
-        "claude-code"
+        self.agent.adapter()
     }
 
     async fn run(&mut self, prompt: String, schema: String) -> Result<Value, AppError> {
@@ -87,17 +88,17 @@ fn parse_json_text(text: &str) -> Option<Value> {
 /// Tope por respuesta de chat (seccion 06: 120 s).
 pub const CHAT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Adaptador de Claude Code al chat: reenvia texto parcial y uso de herramientas.
+/// Adaptador del agente local al chat: reenvia texto parcial y uso de herramientas.
 pub struct ClaudeChatRunner {
-    agent: ClaudeCode,
+    agent: LocalAgent,
     workdir: PathBuf,
     cancel: CancellationToken,
 }
 
 impl ClaudeChatRunner {
-    pub fn new(agent: ClaudeCode, workdir: PathBuf, cancel: CancellationToken) -> Self {
+    pub fn new(agent: impl Into<LocalAgent>, workdir: PathBuf, cancel: CancellationToken) -> Self {
         Self {
-            agent,
+            agent: agent.into(),
             workdir,
             cancel,
         }

@@ -13,16 +13,15 @@
 //! herramientas fuera de la lista.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use reviewlens_core::{AgentEvent, AppError, ErrorCode};
 use reviewlens_process::exec::{self, Limits};
 use reviewlens_process::tools;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdout, Command};
 use tokio_util::sync::CancellationToken;
 
+use crate::process::{self as proc, Outcome, error};
+pub use crate::process::{CommandSpec, MAX_LINE_BYTES};
 use crate::stream;
 
 /// Herramientas de solo lectura que se entregan al modelo.
@@ -36,10 +35,6 @@ const STRUCTURED_TOOLS: &[&str] = &["Read", "Grep", "Glob", "StructuredOutput"];
 /// lecturas en cualquier parte del disco (verificado con la CLI real en 2.1.211).
 const SCOPED_ALLOW: &str = "Read(./**),Grep(./**),Glob(./**)";
 
-/// Limite de una linea de stream-json. Una linea mayor indica una salida anomala.
-pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-
-const MAX_STDERR_BYTES: usize = 64 * 1024;
 const FIXED_PATH: &str = "/usr/bin:/bin";
 
 /// Variables del entorno del usuario que el agente puede recibir: identidad basica,
@@ -77,16 +72,6 @@ pub struct RunRequest {
     pub timeout: Duration,
     /// JSON Schema para salida estructurada (analisis semantico).
     pub json_schema: Option<String>,
-}
-
-/// Invocacion exacta del proceso, separada de su ejecucion para poder verificarla.
-#[derive(Debug, Clone)]
-pub struct CommandSpec {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-    pub stdin: String,
-    pub cwd: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -204,24 +189,16 @@ impl ClaudeCode {
         }
         let timeout = req.timeout;
         let spec = self.command_spec(&req, host);
-
-        let mut child = match spawn(&spec) {
-            Ok(child) => child,
-            Err(e) => return AgentEvent::Error { error: e },
-        };
-        sink(AgentEvent::Started {
-            id: uuid::Uuid::new_v4().to_string(),
-        });
-
-        let pgid = child.id();
         let allowed = if req.json_schema.is_some() {
             STRUCTURED_TOOLS
         } else {
             ALLOWED_TOOLS
         };
-        let terminal = drive(&mut child, spec.stdin, timeout, allowed, &cancel, sink).await;
-        terminate_group(pgid, &mut child).await;
-        terminal
+        let mut parse = |line: &str| stream::parse_line(line, allowed);
+        match proc::execute(spec, "Claude Code", timeout, &cancel, sink, &mut parse).await {
+            Outcome::Terminal(event) => event,
+            Outcome::Eof { code, stderr } => proc::eof_error("Claude Code", &code, &stderr),
+        }
     }
 
     /// Estado de la CLI: si existe, su version y si tiene sesion valida.
@@ -272,185 +249,12 @@ impl ClaudeCode {
 
 /// Filtra el entorno anfitrion a la lista permitida y fija PATH.
 fn minimal_env(host: &[(String, String)]) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = host
-        .iter()
-        .filter(|(k, _)| {
-            ENV_ALLOWED.contains(&k.as_str())
-                || ENV_ALLOWED_PREFIXES.iter().any(|p| k.starts_with(p))
-        })
-        .cloned()
-        .collect();
-    env.push(("PATH".to_string(), FIXED_PATH.to_string()));
-    env
-}
-
-fn spawn(spec: &CommandSpec) -> Result<Child, AppError> {
-    let mut command = Command::new(&spec.program);
-    command
-        .args(&spec.args)
-        .env_clear()
-        .envs(spec.env.iter().map(|(k, v)| (k, v)))
-        .current_dir(&spec.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-
-    command.spawn().map_err(|e| {
-        let code = if e.kind() == std::io::ErrorKind::NotFound {
-            ErrorCode::ToolNotFound
-        } else {
-            ErrorCode::ExternalCommandFailed
-        };
-        AppError::new(code, format!("No se pudo iniciar Claude Code: {e}"))
-    })
-}
-
-async fn drive(
-    child: &mut Child,
-    prompt: String,
-    timeout: Duration,
-    allowed_tools: &[&str],
-    cancel: &CancellationToken,
-    sink: &mut (dyn FnMut(AgentEvent) + Send),
-) -> AgentEvent {
-    let (Some(mut stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return error(
-            ErrorCode::Internal,
-            "No se pudieron abrir los flujos del proceso.",
-        );
-    };
-
-    // El prompt se escribe en paralelo para no bloquearse si el proceso no lo consume.
-    tokio::spawn(async move {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    });
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        let _ = stderr
-            .take(MAX_STDERR_BYTES as u64)
-            .read_to_end(&mut buf)
-            .await;
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut reader = BufReader::new(stdout);
-    let mut line = Vec::new();
-
-    loop {
-        line.clear();
-        let read = tokio::select! {
-            _ = cancel.cancelled() => return AgentEvent::Cancelled,
-            _ = tokio::time::sleep_until(deadline) => {
-                return error(ErrorCode::Timeout, format!("El agente no termino en {} s.", timeout.as_secs()));
-            }
-            read = read_line_limited(&mut reader, &mut line) => read,
-        };
-
-        match read {
-            Ok(LineRead::Line) => {
-                let text = String::from_utf8_lossy(&line);
-                for event in stream::parse_line(&text, allowed_tools) {
-                    if event.is_terminal() {
-                        return event;
-                    }
-                    sink(event);
-                }
-            }
-            Ok(LineRead::TooLong) => {
-                return error(
-                    ErrorCode::OutputTooLarge,
-                    "El agente produjo una linea de salida demasiado grande.",
-                );
-            }
-            Ok(LineRead::Eof) => break,
-            Err(e) => {
-                return error(
-                    ErrorCode::ExternalCommandFailed,
-                    format!("Error leyendo al agente: {e}"),
-                );
-            }
-        }
-    }
-
-    // Fin de la salida sin evento result.
-    let status = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-    let stderr = tokio::time::timeout(Duration::from_secs(2), stderr_task)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
-    let code = match status {
-        Ok(Ok(s)) => s
-            .code()
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| "senal".into()),
-        _ => "desconocido".into(),
-    };
-    let first: String = tools::first_line(stderr.trim()).chars().take(300).collect();
-    error(
-        ErrorCode::ExternalCommandFailed,
-        format!("Claude Code termino sin resultado (codigo {code}). {first}")
-            .trim()
-            .to_string(),
+    proc::filter_env(
+        host,
+        ENV_ALLOWED,
+        ENV_ALLOWED_PREFIXES,
+        FIXED_PATH.to_string(),
     )
-}
-
-enum LineRead {
-    Line,
-    TooLong,
-    Eof,
-}
-
-/// Lee una linea (sin el `\n`) acumulando en `buf`, con limite de bytes. Es seguro
-/// cancelarla: lo leido queda en `buf` y en el buffer interno del lector.
-async fn read_line_limited(
-    reader: &mut BufReader<ChildStdout>,
-    buf: &mut Vec<u8>,
-) -> std::io::Result<LineRead> {
-    loop {
-        let available = reader.fill_buf().await?;
-        if available.is_empty() {
-            return Ok(if buf.is_empty() {
-                LineRead::Eof
-            } else {
-                LineRead::Line
-            });
-        }
-        if let Some(pos) = available.iter().position(|b| *b == b'\n') {
-            buf.extend_from_slice(&available[..pos]);
-            reader.consume(pos + 1);
-            return Ok(if buf.len() > MAX_LINE_BYTES {
-                LineRead::TooLong
-            } else {
-                LineRead::Line
-            });
-        }
-        let n = available.len();
-        buf.extend_from_slice(available);
-        reader.consume(n);
-        if buf.len() > MAX_LINE_BYTES {
-            return Ok(LineRead::TooLong);
-        }
-    }
-}
-
-/// Termina el grupo de procesos completo (el agente y sus descendientes).
-async fn terminate_group(pgid: Option<u32>, child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(pgid) = pgid.and_then(|p| i32::try_from(p).ok()) {
-        use nix::sys::signal::{Signal, killpg};
-        use nix::unistd::Pid;
-        let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
-    }
-    let _ = child.start_kill();
-    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
 }
 
 async fn run_simple(
@@ -468,11 +272,5 @@ async fn run_simple(
             ErrorCode::ExternalCommandFailed,
             tools::first_line(&out.stderr_text()).to_string(),
         ))
-    }
-}
-
-fn error(code: ErrorCode, message: impl Into<String>) -> AgentEvent {
-    AgentEvent::Error {
-        error: AppError::new(code, message),
     }
 }

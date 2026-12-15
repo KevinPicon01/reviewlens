@@ -4,7 +4,8 @@
 use reviewlens_core::{AgentInfo, AgentKind};
 use reviewlens_process::tools;
 
-use crate::claude_code::ClaudeCode;
+use crate::claude_code::{ClaudeCode, ProbeStatus};
+use crate::codex::Codex;
 
 pub struct AgentSpec {
     pub kind: AgentKind,
@@ -35,7 +36,7 @@ pub const CATALOG: &[AgentSpec] = &[
         login_command: "codex login",
         login_steps: "Completa el inicio de sesion en el navegador que se abre.",
         install_hint: "Instala Codex CLI (npm install -g @openai/codex o brew install codex).",
-        supported: false,
+        supported: true,
     },
     AgentSpec {
         kind: AgentKind::Copilot,
@@ -69,20 +70,28 @@ pub async fn probe_agent(kind: AgentKind) -> Option<AgentInfo> {
     match kind {
         AgentKind::ClaudeCode => {
             if let Some(agent) = ClaudeCode::locate() {
-                let probe = agent.probe().await;
-                info.logged_in = probe.logged_in;
-                if probe.detail.is_some() {
-                    info.tool.detail = probe.detail;
-                }
+                apply(&mut info, agent.probe().await);
             }
         }
-        AgentKind::Codex | AgentKind::Copilot => {
+        AgentKind::Codex => {
+            if let Some(agent) = Codex::locate() {
+                apply(&mut info, agent.probe().await);
+            }
+        }
+        AgentKind::Copilot => {
             if info.tool.found && info.tool.detail.is_none() {
                 info.tool.detail = Some(PENDING_ADAPTER.into());
             }
         }
     }
     Some(info)
+}
+
+fn apply(info: &mut AgentInfo, probe: ProbeStatus) {
+    info.logged_in = probe.logged_in;
+    if probe.detail.is_some() {
+        info.tool.detail = probe.detail;
+    }
 }
 
 /// Todos los agentes del catalogo, en orden.

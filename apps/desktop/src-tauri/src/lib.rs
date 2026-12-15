@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use reviewlens_agents::catalog;
 use reviewlens_agents::claude_code::ClaudeCode;
+use reviewlens_agents::local::LocalAgent;
 use reviewlens_app::{App, ClaudeChatRunner, ClaudeRunner, GitHub};
 use reviewlens_core::CommentPreview;
 use reviewlens_core::Inbox;
@@ -192,8 +193,7 @@ async fn analyze_snapshot(
     on_progress: Channel<AnalysisProgress>,
 ) -> Result<Analysis, AppError> {
     app.require_supported_agent().await?;
-    let agent = ClaudeCode::locate()
-        .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
+    let agent = LocalAgent::locate(app.selected_agent().await?)?;
     let cancel = CancellationToken::new();
     {
         let mut map = runs
@@ -263,8 +263,7 @@ async fn send_message(
     on_event: Channel<ChatEvent>,
 ) -> Result<ChatMessage, AppError> {
     app.require_supported_agent().await?;
-    let agent = ClaudeCode::locate()
-        .ok_or_else(|| AppError::new(ErrorCode::ToolNotFound, ClaudeCode::install_hint()))?;
+    let agent = LocalAgent::locate(app.selected_agent().await?)?;
     let key = format!("chat:{session_id}");
     let cancel = CancellationToken::new();
     {

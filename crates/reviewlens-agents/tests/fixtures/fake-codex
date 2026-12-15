@@ -1,0 +1,76 @@
+#!/bin/bash
+# Codex simulado para tests del adaptador. Registra argv, entorno y stdin en el
+# directorio de trabajo y emite el JSONL de `codex exec --json` (formato de 0.177.4)
+# segun el modo en .fake-mode.
+set -u
+if [ "${1:-}" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+if [ "${1:-}" = "login" ] && [ "${2:-}" = "status" ]; then
+  if [ "$(cat .fake-mode 2>/dev/null)" = "logged-out" ]; then echo "Not logged in" >&2; exit 1; fi
+  echo "Logged in using ChatGPT" >&2; exit 0
+fi
+printf '%s\n' "$@" > .args
+env > .env
+cat > .stdin
+# Copia el esquema recibido, si lo hay, para verificar su contenido.
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--output-schema" ]; then cp "$a" .schema; fi
+  prev="$a"
+done
+
+start='{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}'
+msg() { printf '{"type":"item.completed","item":{"id":"%s","type":"agent_message","text":"%s","phase":"%s"}}\n' "$1" "$2" "$3"; }
+done_ok='{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+
+case "$(cat .fake-mode 2>/dev/null)" in
+  success)
+    echo "$start"
+    msg i0 "Voy a leer el archivo." commentary
+    echo '{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"/bin/zsh -lc '"'"'cat src/app.rs'"'"'","aggregated_output":"","exit_code":null,"status":"in_progress"}}'
+    echo '{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"/bin/zsh -lc '"'"'cat src/app.rs'"'"'","aggregated_output":"fn main() {}\n","exit_code":0,"status":"completed"}}'
+    msg i2 "Hola, mundo" final_answer
+    echo "$done_ok"
+    ;;
+  structured)
+    echo "$start"
+    echo '{"type":"item.completed","item":{"id":"i0","type":"agent_message","text":"{\"blocks\":[{\"id\":\"b1\"}]}","phase":"final_answer"}}'
+    echo "$done_ok"
+    ;;
+  failed)
+    echo "$start"
+    echo '{"type":"error","message":"stream disconnected before completion"}'
+    echo '{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}'
+    ;;
+  auth)
+    echo "$start"
+    echo '{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}'
+    echo '{"type":"turn.failed","error":{"message":"Your access token could not be refreshed. Please log out and sign in again."}}'
+    ;;
+  not-logged)
+    echo "Error: Not logged in. Run \`codex login\` or set CODEX_API_KEY." >&2
+    exit 1
+    ;;
+  file-change)
+    echo "$start"
+    echo '{"type":"item.started","item":{"id":"i1","type":"file_change","changes":[{"path":"x.txt","kind":"add"}],"status":"in_progress"}}'
+    sleep 30
+    echo "$done_ok"
+    ;;
+  hang)
+    echo "$start"
+    sleep 30 &
+    echo $! > .child-pid
+    wait
+    ;;
+  noise)
+    echo "esto no es json"
+    echo '{"type":"desconocido","x":1}'
+    echo "$start"
+    echo '{"type":"item.completed","item":{"id":"r","type":"reasoning","text":"pensando"}}'
+    msg i2 "ok" final_answer
+    echo "$done_ok"
+    ;;
+  *)
+    echo "modo desconocido" >&2; exit 9 ;;
+esac

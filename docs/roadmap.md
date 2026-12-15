@@ -20,7 +20,7 @@ Entregas definidas en la especificacion (seccion 10). Este archivo refleja el es
 
 - [x] Setup grafico: git, gh y cuenta activa.
 - [x] Selector de agente (Claude Code, Codex, Copilot CLI) con estado de instalacion y sesion,
-  y boton que abre la Terminal con el comando de login. Solo Claude Code tiene adaptador por ahora.
+  y boton que abre la Terminal con el comando de login. Claude Code y Codex tienen adaptador; Copilot CLI queda pendiente.
 - [x] Workspace con lista de archivos y diff unificado.
 - [x] Persistencia SQLite de snapshots (idempotentes) y lista de recientes en Home.
 - [x] Vinculacion del clon local (remote validado) y descarga de commits a

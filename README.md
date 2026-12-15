@@ -83,8 +83,12 @@ npm install -g @anthropic-ai/claude-code
 ```
 
 Inicia sesión una vez: ejecuta `claude` en una terminal y sigue las instrucciones (o usa
-`/login` dentro de Claude Code). Codex CLI y GitHub Copilot CLI aparecen en el Setup, pero
-sus adaptadores todavía están en desarrollo.
+`/login` dentro de Claude Code).
+
+También puedes usar **Codex CLI** (`npm install -g @openai/codex`, luego `codex login`).
+Elige el agente en **Configuración**. Codex corre con un perfil de permisos propio: solo
+lee la carpeta del PR, sin escritura, sin red y sin tu configuración personal. GitHub
+Copilot CLI aparece en el Setup, pero su adaptador todavía está en desarrollo.
 
 ### 6. Compilar ReviewLens
 
@@ -158,6 +162,7 @@ publicará.
 | No se encuentra `gh` o `git` | Instálalo (pasos 1 y 4). La app busca en las rutas de Homebrew y del sistema. |
 | El agente aparece sin sesión | Ejecuta el login del agente (por ejemplo, `claude`) y pulsa "Ya inicie sesion". |
 | Codex "responde con error" | Su instalación está incompleta. Reinstala con `npm install -g @openai/codex`. |
+| Codex dice que no hay sesión aunque `codex login status` diga lo contrario | La sesión guardada venció. Ejecuta `codex logout` y luego `codex login --device-auth`. |
 | "El agente solo ve el diff" | Vincula el repositorio local y descarga los commits del PR. |
 | No puedo publicar: "El PR cambio" | Llegaron commits nuevos. Pulsa "Actualizar PR", revisa el Delta y vuelve a finalizar. |
 | "No se pudo confirmar la publicacion" | GitHub no respondió a tiempo. Revisa el PR en GitHub; si publicas el mismo contenido, la app verifica primero si ya llegó. |
