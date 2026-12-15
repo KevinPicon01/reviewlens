@@ -42,6 +42,26 @@ bloques con:
   causa y evidencia) se unifican, y si el agente dice haber ejecutado pruebas aparece un
   aviso: solo puede leer archivos.
 
+### Cómo se ve un bloque
+
+Al abrir un bloque ves, en este orden:
+
+1. **Encabezado**: título, intención, riesgo, alcance y, plegado, por qué se asignaron.
+2. **Hallazgos por verificar**, del más grave al menos grave. Cada uno muestra las líneas que
+   cita con su nota y con el rango resaltado en amarillo, más unas líneas de contexto. Si
+   las líneas no cambian en el PR, se leen del commit. **Comentar en estas líneas** crea un
+   borrador anclado a ese rango, con el hallazgo como texto inicial para que lo edites; los
+   borradores que ya tengas ahí aparecen junto al código. Los hallazgos descartados quedan
+   al final y plegados.
+3. **Preguntas para el autor**: **Preguntar al autor** crea un borrador con la pregunta,
+   anclado a las líneas que tengas seleccionadas o, sin selección, como comentario general.
+4. **Código clave del bloque**: las evidencias generales del bloque, con el mismo formato.
+5. **Cambios del bloque**: el diff completo, plegado cuando hay hallazgos o evidencias. Las
+   líneas citadas aparecen resaltadas también ahí.
+
+Los borradores no se publican al crearlos: se revisan y aprueban en la pestaña
+**Borradores** antes de la revisión final.
+
 Toda línea del diff queda en algún bloque. Lo que el agente no pudo clasificar aparece en
 **Sin clasificar**, nunca se pierde. El resumen del PR muestra la distribución por
 categoría y riesgo.

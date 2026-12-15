@@ -5,7 +5,9 @@ import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import type { AppError } from "../bindings/AppError";
 import type { Block } from "../bindings/Block";
+import type { Draft } from "../bindings/Draft";
 import type { Evidence } from "../bindings/Evidence";
+import type { Finding } from "../bindings/Finding";
 import type { Selection } from "../bindings/Selection";
 import type { Side } from "../bindings/Side";
 import type { Snapshot } from "../bindings/Snapshot";
@@ -17,7 +19,9 @@ import {
   categoryDistribution,
   riskCounts,
 } from "../lib/analysis";
-import { analysisApi, analyzeSnapshot, toAppError } from "../lib/api";
+import { analysisApi, analyzeSnapshot, reviewApi, toAppError } from "../lib/api";
+import { sortFindings } from "../lib/excerpt";
+import { CodeExcerpt } from "./CodeExcerpt";
 import { type DiffMode, DiffView } from "./DiffView";
 
 const SCOPE: Record<Scope, { label: string; tone: string }> = {
@@ -35,7 +39,6 @@ const FINDING_STATES: { value: FindingState; label: string }[] = [
   { value: "discarded", label: "Descartado" },
 ];
 
-const EVIDENCE_KIND = { observation: "Observacion", inference: "Inferencia", hypothesis: "Hipotesis" } as const;
 const SEVERITY = { info: "Info", minor: "Menor", major: "Mayor", critical: "Critico" } as const;
 const CONFIDENCE = { low: "baja", medium: "media", high: "alta" } as const;
 
@@ -246,6 +249,8 @@ export function BlockView({
   onSelectLine,
   reviewed,
   onToggleReviewed,
+  drafts,
+  onDraftsChanged,
 }: {
   analysis: Analysis;
   block: Block;
@@ -257,10 +262,14 @@ export function BlockView({
   onSelectLine: (path: string, side: Side, line: number, extend: boolean) => void;
   reviewed: boolean;
   onToggleReviewed: () => void;
+  drafts: Draft[];
+  onDraftsChanged: () => void;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
   const [states, setStates] = useState<Record<string, FindingState>>({});
   const [stateError, setStateError] = useState<string | null>(null);
+  const hasPointers = block.findings.length > 0 || block.evidence.length > 0;
+  const [showDiff, setShowDiff] = useState(!hasPointers);
 
   useEffect(() => {
     analysisApi
@@ -279,11 +288,22 @@ export function BlockView({
     }
   };
 
+  const findings = sortFindings(block.findings, states);
+  const discarded = findings.filter((f) => states[f.id] === "discarded").length;
+  const marks = [...block.findings.flatMap((f) => f.evidence), ...block.evidence];
+  const excerptProps = {
+    snapshotId: snapshot.id,
+    files: snapshot.files,
+    drafts,
+    onDraftsChanged,
+    onOpenInDiff: onEvidence,
+  };
+
   return (
-    <div>
-      <section className="space-y-3 border-b border-zinc-800 p-4 text-sm">
+    <div className="mx-auto max-w-5xl space-y-6 p-5 text-sm">
+      <header className="space-y-2">
         <div className="flex items-start gap-3">
-          <h2 className="min-w-0 flex-1 text-base font-semibold">{block.title}</h2>
+          <h2 className="min-w-0 flex-1 text-lg font-semibold leading-snug">{block.title}</h2>
           <RiskBadge block={block} />
           <button
             type="button"
@@ -298,115 +318,306 @@ export function BlockView({
           </button>
         </div>
         <p className="text-zinc-300">{block.intent}</p>
-        <p className="text-xs text-zinc-500">{CATEGORY_LABEL[block.category]}</p>
-        {block.scope && (
-          <p className="text-xs">
-            <span className={SCOPE[block.scope].tone}>Alcance: {SCOPE[block.scope].label}</span>
-            {block.scopeReason && <span className="text-zinc-400"> &middot; {block.scopeReason}</span>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+          <span>{CATEGORY_LABEL[block.category]}</span>
+          <span>
+            {block.fragmentIds.length} fragmentos &middot; {blockLines(analysis, block)} lineas
+          </span>
+          {block.scope && (
+            <span title={block.scopeReason || undefined} className={SCOPE[block.scope].tone}>
+              Alcance: {SCOPE[block.scope].label}
+            </span>
+          )}
+        </div>
+        {(block.scopeReason || block.riskReasons.length > 0) && (
+          <details className="text-xs text-zinc-400">
+            <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">Por que este alcance y riesgo</summary>
+            {block.scopeReason && <p className="mt-1">{block.scopeReason}</p>}
+            {block.riskReasons.length > 0 && (
+              <ul className="mt-1 list-disc pl-5">
+                {block.riskReasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </details>
+        )}
+      </header>
+
+      {findings.length > 0 && (
+        <section aria-labelledby="findings-title" className="space-y-3">
+          <h3 id="findings-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+            Hallazgos por verificar ({findings.length - discarded})
+            {discarded > 0 && <span className="ml-2 normal-case text-zinc-600">{discarded} descartados</span>}
+          </h3>
+          {stateError && (
+            <p role="alert" className="text-xs text-red-400">
+              {stateError}
+            </p>
+          )}
+          {findings.map((f, i) => (
+            <FindingCard
+              key={f.id || i}
+              finding={f}
+              state={states[f.id] ?? "hypothesis"}
+              onState={(s) => setFinding(f.id, s)}
+              {...excerptProps}
+            />
+          ))}
+        </section>
+      )}
+
+      {block.questions.length > 0 && (
+        <section aria-labelledby="questions-title" className="space-y-2">
+          <h3 id="questions-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+            Preguntas para el autor
+          </h3>
+          {block.questions.map((q, i) => (
+            <QuestionRow
+              key={i}
+              question={q}
+              snapshotId={snapshot.id}
+              selection={selection}
+              onDraftsChanged={onDraftsChanged}
+            />
+          ))}
+        </section>
+      )}
+
+      {block.evidence.length > 0 && (
+        <section aria-labelledby="key-code-title" className="space-y-3">
+          <h3 id="key-code-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+            Codigo clave del bloque
+          </h3>
+          {block.evidence.map((e, i) => (
+            <CodeExcerpt key={i} evidence={e} suggestion="" {...excerptProps} />
+          ))}
+        </section>
+      )}
+
+      <section aria-labelledby="diff-title" className="space-y-2">
+        <div className="flex items-center gap-2">
+          <h3 id="diff-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+            Cambios del bloque
+          </h3>
+          <span className="text-xs text-zinc-600">
+            {block.fragmentIds.length} fragmentos &middot; {blockLines(analysis, block)} lineas
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowDiff((v) => !v)}
+            aria-expanded={showDiff}
+            className="ml-auto rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+          >
+            {showDiff ? "Ocultar diff completo" : "Ver diff completo"}
+          </button>
+        </div>
+        {showDiff && (
+          <div className="overflow-hidden rounded-md border border-zinc-800">
+            {block.fragmentIds.map((id) => {
+              const fragment = byId.get(id);
+              if (!fragment) return null;
+              const file = snapshot.files[fragment.fileIndex];
+              if (!file) return null;
+              const scoped = {
+                ...file,
+                hunks: fragment.hunkIndex === null ? [] : [file.hunks[fragment.hunkIndex]].filter(Boolean),
+              };
+              return (
+                <div key={id} className="border-b border-zinc-900 last:border-b-0">
+                  <DiffView
+                    file={scoped}
+                    fileIndex={fragment.fileIndex}
+                    snapshotId={snapshot.id}
+                    statusLabel={`Fragmento ${id}`}
+                    mode={mode}
+                    contextAvailable={contextAvailable}
+                    selection={selection}
+                    onSelectLine={onSelectLine}
+                    marks={marks}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {showDiff && (
+          <p className="text-xs text-zinc-500">
+            Las lineas que citan los hallazgos aparecen resaltadas. Haz clic en un numero de linea (Shift para un
+            rango) para comentar o preguntar en el chat sobre esa seleccion.
           </p>
         )}
-        {block.riskReasons.length > 0 && (
-          <ul className="list-disc pl-5 text-xs text-zinc-400">
-            {block.riskReasons.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        )}
-        {block.findings.length > 0 && (
-          <div>
-            <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Hallazgos por verificar</h3>
-            {stateError && (
-              <p role="alert" className="mb-1 text-xs text-red-400">
-                {stateError}
-              </p>
-            )}
-            <ul className="space-y-2">
-              {block.findings.map((f, i) => (
-                <li
-                  key={f.id || i}
-                  className={`rounded border border-zinc-800 p-2 text-xs ${states[f.id] === "discarded" ? "opacity-50" : ""}`}
-                >
-                  <div className="font-medium">
-                    {SEVERITY[f.severity]}: {f.hypothesis}
-                  </div>
-                  <div className="text-zinc-400">Impacto: {f.impact}</div>
-                  <div className="flex items-center gap-2 text-zinc-500">
-                    <span>Confianza {CONFIDENCE[f.confidence]}</span>
-                    {f.id && (
-                      <label className="ml-auto flex items-center gap-1">
-                        Estado
-                        <select
-                          value={states[f.id] ?? "hypothesis"}
-                          onChange={(e) => setFinding(f.id, e.target.value as FindingState)}
-                          className="rounded border border-zinc-700 bg-zinc-900 px-1 text-zinc-200"
-                        >
-                          {FINDING_STATES.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-                  <EvidenceLinks evidence={f.evidence} onEvidence={onEvidence} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {block.questions.length > 0 && (
-          <div>
-            <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Preguntas para el autor</h3>
-            <ul className="list-disc pl-5 text-xs text-zinc-300">
-              {block.questions.map((q, i) => (
-                <li key={i}>{q}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <EvidenceLinks evidence={block.evidence} onEvidence={onEvidence} />
       </section>
-      {block.fragmentIds.map((id) => {
-        const fragment = byId.get(id);
-        if (!fragment) return null;
-        const file = snapshot.files[fragment.fileIndex];
-        if (!file) return null;
-        const scoped = {
-          ...file,
-          hunks: fragment.hunkIndex === null ? [] : [file.hunks[fragment.hunkIndex]].filter(Boolean),
-        };
-        return (
-          <div key={id} className="border-b border-zinc-900">
-            <DiffView
-              file={scoped}
-              fileIndex={fragment.fileIndex}
-              snapshotId={snapshot.id}
-              statusLabel={`Fragmento ${id}`}
-              mode={mode}
-              contextAvailable={contextAvailable}
-              selection={selection}
-              onSelectLine={onSelectLine}
-            />
-          </div>
-        );
-      })}
     </div>
   );
 }
 
-function EvidenceLinks({ evidence, onEvidence }: { evidence: Evidence[]; onEvidence: (e: Evidence) => void }) {
-  if (evidence.length === 0) return null;
+const SEVERITY_TONE = {
+  critical: "border-l-red-500 bg-red-500/10 text-red-300",
+  major: "border-l-orange-500 bg-orange-500/10 text-orange-300",
+  minor: "border-l-amber-400 bg-amber-400/10 text-amber-300",
+  info: "border-l-sky-500 bg-sky-500/10 text-sky-300",
+} as const;
+
+function FindingCard({
+  finding,
+  state,
+  onState,
+  ...excerptProps
+}: {
+  finding: Finding;
+  state: FindingState;
+  onState: (s: FindingState) => void;
+  snapshotId: string;
+  files: Snapshot["files"];
+  drafts: Draft[];
+  onDraftsChanged: () => void;
+  onOpenInDiff: (e: Evidence) => void;
+}) {
+  const discarded = state === "discarded";
+  const [open, setOpen] = useState(!discarded);
+  useEffect(() => setOpen(!discarded), [discarded]);
+  const tone = SEVERITY_TONE[finding.severity];
   return (
-    <ul className="mt-1 space-y-0.5 text-xs">
-      {evidence.map((e, i) => (
-        <li key={i}>
-          <button type="button" onClick={() => onEvidence(e)} className="text-left text-sky-300 hover:underline">
-            {EVIDENCE_KIND[e.kind]}: <span className="font-mono">{e.path}:{e.startLine}-{e.endLine}</span>
-          </button>{" "}
-          <span className="text-zinc-400">{e.note}</span>
-        </li>
-      ))}
-    </ul>
+    <article className={`rounded-lg border border-zinc-800 border-l-4 ${tone.split(" ")[0]} ${discarded ? "opacity-60" : ""}`}>
+      <header className="flex items-start gap-3 px-4 pt-3">
+        <span className={`mt-0.5 shrink-0 rounded px-1.5 text-[11px] font-medium ${tone.split(" ").slice(1).join(" ")}`}>
+          {SEVERITY[finding.severity]}
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="min-w-0 flex-1 text-left font-medium leading-snug text-zinc-100"
+        >
+          {finding.hypothesis}
+        </button>
+        {finding.id && (
+          <select
+            aria-label="Estado del hallazgo"
+            value={state}
+            onChange={(e) => onState(e.target.value as FindingState)}
+            className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-xs text-zinc-200"
+          >
+            {FINDING_STATES.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </header>
+      {open && (
+        <div className="space-y-3 px-4 pb-4 pt-2">
+          <p className="text-xs text-zinc-400">
+            <span className="text-zinc-500">Impacto:</span> {finding.impact}
+            <span className="ml-2 text-zinc-600">Confianza {CONFIDENCE[finding.confidence]}</span>
+          </p>
+          {finding.evidence.length > 0 ? (
+            finding.evidence.map((e, i) => (
+              <CodeExcerpt key={i} evidence={e} suggestion={finding.hypothesis} {...excerptProps} />
+            ))
+          ) : (
+            <p className="text-xs text-zinc-500">El agente no cito lineas para este hallazgo.</p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function QuestionRow({
+  question,
+  snapshotId,
+  selection,
+  onDraftsChanged,
+}: {
+  question: string;
+  snapshotId: string;
+  selection: Selection | null;
+  onDraftsChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [body, setBody] = useState(question);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const target = selection
+    ? `${selection.path}:${selection.startLine}${selection.endLine !== selection.startLine ? `-${selection.endLine}` : ""}`
+    : null;
+
+  const save = async () => {
+    setError(null);
+    try {
+      await reviewApi.createDraft(
+        snapshotId,
+        selection
+          ? {
+              path: selection.path,
+              side: selection.side,
+              line: selection.endLine,
+              startLine: selection.startLine < selection.endLine ? selection.startLine : null,
+              body,
+            }
+          : { path: null, side: "RIGHT", line: null, startLine: null, body },
+      );
+      setOpen(false);
+      setSaved(true);
+      onDraftsChanged();
+    } catch (e) {
+      setError(toAppError(e).message);
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-zinc-800 px-3 py-2 text-xs">
+      <div className="flex items-start gap-3">
+        <p className="min-w-0 flex-1 text-zinc-200">{question}</p>
+        {saved && <span className="shrink-0 text-emerald-400">En borradores</span>}
+        {!open && (
+          <button
+            type="button"
+            onClick={() => {
+              setBody(question);
+              setOpen(true);
+            }}
+            className="shrink-0 text-sky-300 hover:text-sky-200"
+          >
+            Preguntar al autor
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-2 space-y-1.5">
+          <textarea
+            aria-label="Pregunta"
+            rows={3}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+          />
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 truncate text-zinc-500">
+              {target ? `En ${target} (tu seleccion)` : "Comentario general. Selecciona lineas en el diff para anclarla."}
+            </span>
+            <button type="button" onClick={() => setOpen(false)} className="ml-auto shrink-0 text-zinc-400 hover:text-zinc-200">
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={!body.trim()}
+              className="shrink-0 whitespace-nowrap rounded bg-sky-600 px-2 py-0.5 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              Guardar borrador
+            </button>
+          </div>
+          {error && (
+            <p role="alert" className="text-red-400">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
