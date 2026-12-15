@@ -436,6 +436,9 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   onToggleReviewed={() => toggleReviewed(block.id)}
                   drafts={drafts}
                   onDraftsChanged={loadReview}
+                  onNextBlock={
+                    selectedBlock < analysis.blocks.length - 1 ? () => setSelectedBlock(selectedBlock + 1) : null
+                  }
                 />
               ) : (
                 <AnalysisSummary analysis={analysis} snapshot={snapshot} />

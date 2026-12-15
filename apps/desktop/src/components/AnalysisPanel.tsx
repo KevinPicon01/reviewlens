@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FindingState } from "../bindings/FindingState";
 import type { Scope } from "../bindings/Scope";
 import type { Analysis } from "../bindings/Analysis";
@@ -20,7 +20,8 @@ import {
   riskCounts,
 } from "../lib/analysis";
 import { analysisApi, analyzeSnapshot, reviewApi, toAppError } from "../lib/api";
-import { evidenceExcerpt, sortFindings } from "../lib/excerpt";
+import { carouselKey, findingProgress, stableOrder } from "../lib/carousel";
+import { evidenceExcerpt } from "../lib/excerpt";
 import { agentPrompt, findingComment, findingTitle } from "../lib/findingText";
 import { CodeExcerpt } from "./CodeExcerpt";
 import { type DiffMode, DiffView } from "./DiffView";
@@ -34,11 +35,25 @@ const SCOPE: Record<Scope, { label: string; tone: string }> = {
 
 /** Estados que decide la persona; el agente siempre entrega hipotesis. */
 const FINDING_STATES: { value: FindingState; label: string }[] = [
-  { value: "hypothesis", label: "Hipotesis" },
+  { value: "hypothesis", label: "Pendiente" },
   { value: "staticallyVerified", label: "Verificado leyendo el codigo" },
   { value: "reproduced", label: "Reproducido" },
   { value: "discarded", label: "Descartado" },
 ];
+
+const STATE_TONE: Record<FindingState, string> = {
+  hypothesis: "border-zinc-500 bg-zinc-800 text-zinc-100",
+  staticallyVerified: "border-emerald-600 bg-emerald-900/50 text-emerald-200",
+  reproduced: "border-emerald-500 bg-emerald-800/60 text-emerald-100",
+  discarded: "border-zinc-600 bg-zinc-900 text-zinc-400",
+};
+
+const DOT_TONE: Record<FindingState, string> = {
+  hypothesis: "bg-zinc-600",
+  staticallyVerified: "bg-emerald-500",
+  reproduced: "bg-emerald-400",
+  discarded: "bg-zinc-800 ring-1 ring-zinc-600",
+};
 
 const SEVERITY = { info: "Info", minor: "Menor", major: "Mayor", critical: "Critico" } as const;
 const CONFIDENCE = { low: "baja", medium: "media", high: "alta" } as const;
@@ -252,6 +267,7 @@ export function BlockView({
   onToggleReviewed,
   drafts,
   onDraftsChanged,
+  onNextBlock,
 }: {
   analysis: Analysis;
   block: Block;
@@ -265,6 +281,8 @@ export function BlockView({
   onToggleReviewed: () => void;
   drafts: Draft[];
   onDraftsChanged: () => void;
+  /** Pasa al bloque siguiente; `null` en el ultimo. */
+  onNextBlock: (() => void) | null;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
   const [states, setStates] = useState<Record<string, FindingState>>({});
@@ -289,8 +307,6 @@ export function BlockView({
     }
   };
 
-  const findings = sortFindings(block.findings, states);
-  const discarded = findings.filter((f) => states[f.id] === "discarded").length;
   const marks = [...block.findings.flatMap((f) => f.evidence), ...block.evidence];
   const excerptProps = {
     snapshotId: snapshot.id,
@@ -345,28 +361,17 @@ export function BlockView({
         )}
       </header>
 
-      {findings.length > 0 && (
-        <section aria-labelledby="findings-title" className="space-y-3">
-          <h3 id="findings-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-            Hallazgos por verificar ({findings.length - discarded})
-            {discarded > 0 && <span className="ml-2 normal-case text-zinc-600">{discarded} descartados</span>}
-          </h3>
-          {stateError && (
-            <p role="alert" className="text-xs text-red-400">
-              {stateError}
-            </p>
-          )}
-          {findings.map((f, i) => (
-            <FindingCard
-              key={f.id || i}
-              finding={f}
-              state={states[f.id] ?? "hypothesis"}
-              onState={(s) => setFinding(f.id, s)}
-              category={CATEGORY_LABEL[block.category]}
-              {...excerptProps}
-            />
-          ))}
-        </section>
+      {block.findings.length > 0 && (
+        <FindingCarousel
+          key={block.id}
+          findings={block.findings}
+          states={states}
+          onState={setFinding}
+          stateError={stateError}
+          category={CATEGORY_LABEL[block.category]}
+          onNextBlock={onNextBlock}
+          {...excerptProps}
+        />
       )}
 
       {block.questions.length > 0 && (
@@ -461,6 +466,138 @@ const SEVERITY_TONE = {
   info: "border-l-sky-500 bg-sky-500/10 text-sky-300",
 } as const;
 
+function FindingCarousel({
+  findings,
+  states,
+  onState,
+  stateError,
+  category,
+  onNextBlock,
+  ...excerptProps
+}: {
+  findings: Finding[];
+  states: Record<string, FindingState>;
+  onState: (id: string, s: FindingState) => void;
+  stateError: string | null;
+  category: string;
+  onNextBlock: (() => void) | null;
+  snapshotId: string;
+  files: Snapshot["files"];
+  drafts: Draft[];
+  onDraftsChanged: () => void;
+  onOpenInDiff: (e: Evidence) => void;
+}) {
+  const ordered = useMemo(() => stableOrder(findings), [findings]);
+  const [index, setIndex] = useState(0);
+  const top = useRef<HTMLElement>(null);
+  const current = ordered[Math.min(index, ordered.length - 1)];
+  const progress = findingProgress(ordered, states);
+  const last = index >= ordered.length - 1;
+
+  const go = (target: number | "nextBlock" | null) => {
+    if (target === null) return;
+    if (target === "nextBlock") {
+      onNextBlock?.();
+      return;
+    }
+    setIndex(target);
+    top.current?.scrollIntoView({ block: "start" });
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (el?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = carouselKey(event.key, index, ordered.length);
+      if (target === null || (target === "nextBlock" && !onNextBlock)) return;
+      event.preventDefault();
+      go(target);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const arrow =
+    "sticky top-3 flex h-10 w-10 shrink-0 items-center justify-center self-start rounded-full border border-zinc-700 bg-zinc-900 text-lg text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-30 disabled:hover:bg-zinc-900";
+
+  return (
+    <section ref={top} aria-labelledby="findings-title" className="scroll-mt-3 space-y-3">
+      <div className="flex items-center gap-3">
+        <h3 id="findings-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+          Hallazgo {index + 1} de {ordered.length}
+        </h3>
+        <div className="flex items-center gap-1.5" role="tablist" aria-label="Hallazgos">
+          {ordered.map((f, i) => (
+            <button
+              key={f.id || i}
+              type="button"
+              role="tab"
+              aria-selected={i === index}
+              aria-label={`Hallazgo ${i + 1}: ${findingTitle(f)}`}
+              title={findingTitle(f)}
+              onClick={() => go(i)}
+              className={`h-2.5 w-2.5 rounded-full ${DOT_TONE[states[f.id] ?? "hypothesis"]} ${
+                i === index ? "outline outline-2 outline-offset-2 outline-sky-500" : ""
+              }`}
+            />
+          ))}
+        </div>
+        <span className="ml-auto text-xs text-zinc-500">
+          {progress.done} de {progress.total} atendidos
+        </span>
+      </div>
+      {stateError && (
+        <p role="alert" className="text-xs text-red-400">
+          {stateError}
+        </p>
+      )}
+      <div className="flex gap-3">
+        <button type="button" aria-label="Hallazgo anterior" disabled={index === 0} onClick={() => go(index - 1)} className={arrow}>
+          &lsaquo;
+        </button>
+        <div className="min-w-0 flex-1">
+          <FindingCard
+            key={current.id || index}
+            finding={current}
+            state={states[current.id] ?? "hypothesis"}
+            onState={(s) => onState(current.id, s)}
+            category={category}
+            {...excerptProps}
+          />
+        </div>
+        <button
+          type="button"
+          aria-label={last ? "Siguiente bloque" : "Hallazgo siguiente"}
+          title={last ? (onNextBlock ? "Siguiente bloque" : "Es el ultimo hallazgo del PR") : undefined}
+          disabled={last && !onNextBlock}
+          onClick={() => go(last ? "nextBlock" : index + 1)}
+          className={arrow}
+        >
+          &rsaquo;
+        </button>
+      </div>
+      <div className="flex items-center justify-between text-xs text-zinc-500">
+        <span>Flechas izquierda y derecha del teclado para moverte.</span>
+        {last && onNextBlock && (
+          <button type="button" onClick={onNextBlock} className="rounded bg-sky-700 px-2.5 py-1 font-medium text-white hover:bg-sky-600">
+            Siguiente bloque
+          </button>
+        )}
+        {!last && (
+          <button
+            type="button"
+            onClick={() => go(index + 1)}
+            className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+          >
+            Siguiente hallazgo
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function FindingCard({
   finding,
   state,
@@ -479,9 +616,7 @@ function FindingCard({
   onOpenInDiff: (e: Evidence) => void;
 }) {
   const discarded = state === "discarded";
-  const [open, setOpen] = useState(!discarded);
   const [copied, setCopied] = useState<string | null>(null);
-  useEffect(() => setOpen(!discarded), [discarded]);
   const tone = SEVERITY_TONE[finding.severity];
   const hasTitle = finding.title.trim().length > 0;
 
@@ -502,41 +637,39 @@ function FindingCard({
   };
 
   return (
-    <article className={`rounded-lg border border-zinc-800 border-l-4 ${tone.split(" ")[0]} ${discarded ? "opacity-60" : ""}`}>
+    <article className={`rounded-lg border border-zinc-800 border-l-4 bg-zinc-950 ${tone.split(" ")[0]}`}>
       <header className="flex items-start gap-3 px-4 pt-3">
         <span className={`mt-0.5 shrink-0 rounded px-1.5 text-[11px] font-medium ${tone.split(" ").slice(1).join(" ")}`}>
           {SEVERITY[finding.severity]}
         </span>
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="text-left font-semibold leading-snug text-zinc-100"
-          >
+          <h4 className={`font-semibold leading-snug ${discarded ? "text-zinc-500 line-through" : "text-zinc-100"}`}>
             {findingTitle(finding)}
-          </button>
+          </h4>
           <p className="mt-0.5 text-[11px] text-zinc-500">
             Confianza {CONFIDENCE[finding.confidence]} &middot; Severidad {SEVERITY[finding.severity].toLowerCase()}{" "}
             &middot; {category}
           </p>
         </div>
-        {finding.id && (
-          <select
-            aria-label="Estado del hallazgo"
-            value={state}
-            onChange={(e) => onState(e.target.value as FindingState)}
-            className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-xs text-zinc-200"
-          >
-            {FINDING_STATES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        )}
       </header>
-      {open && (
+      {finding.id && (
+        <div role="group" aria-label="Estado del hallazgo" className="mx-4 mt-3 flex flex-wrap gap-1 text-xs">
+          {FINDING_STATES.map((s) => (
+            <button
+              key={s.value}
+              type="button"
+              aria-pressed={state === s.value}
+              onClick={() => onState(s.value)}
+              className={`rounded-full border px-2.5 py-0.5 ${
+                state === s.value ? STATE_TONE[s.value] : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {(
         <div className="space-y-3 px-4 pb-4 pt-3">
           <dl className="space-y-2 text-[13px] leading-relaxed">
             {hasTitle && (
