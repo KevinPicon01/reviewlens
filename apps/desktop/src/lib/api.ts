@@ -12,6 +12,7 @@ import type { DraftInput } from "../bindings/DraftInput";
 import type { Publication } from "../bindings/Publication";
 import type { ReviewEvent } from "../bindings/ReviewEvent";
 import type { ReviewPreview } from "../bindings/ReviewPreview";
+import type { SetupTurn } from "../bindings/SetupTurn";
 import type { ChatEvent } from "../bindings/ChatEvent";
 import type { ChatMessage } from "../bindings/ChatMessage";
 import type { ChatSession } from "../bindings/ChatSession";
@@ -86,6 +87,22 @@ export async function sendMessage(
   channel.onmessage = onEvent;
   return invoke<ChatMessage>("send_message", { sessionId, question, selection, onEvent: channel });
 }
+
+/** Ayuda para configurar un agente; el texto llega por partes en `onText`. */
+export function agentSetupHelp(
+  kind: AgentKind,
+  history: SetupTurn[],
+  question: string,
+  onText: (text: string) => void,
+): Promise<string> {
+  const channel = new Channel<ChatEvent>();
+  channel.onmessage = (e) => {
+    if (e.type === "textDelta") onText(e.text);
+  };
+  return invoke<string>("agent_setup_help", { kind, history, question, onEvent: channel });
+}
+
+export const cancelAgentSetupHelp = () => invoke<void>("cancel_agent_setup_help");
 
 export const chatApi = {
   open: (snapshotId: string, blockId: string | null) => invoke<ChatSession>("open_session", { snapshotId, blockId }),

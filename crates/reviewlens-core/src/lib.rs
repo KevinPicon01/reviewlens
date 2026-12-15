@@ -23,7 +23,9 @@ pub use analysis::{
     Finding, Fragment, Risk, Severity,
 };
 pub use analysis::{FindingReview, FindingState, Scope};
-pub use chat::{ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Role, Selection};
+pub use chat::{
+    ChatEvent, ChatMessage, ChatSession, MessageStatus, Reference, Role, Selection, SetupTurn,
+};
 pub use context::{CodeContext, ContextLine, Side, WorkspaceStatus, context_target};
 pub use context::{CodeSymbol, CodeSymbolKind, SymbolContext};
 pub use delta::{Checkpoint, DeltaMode, ReviewDelta};

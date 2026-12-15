@@ -9,6 +9,8 @@ import type { Snapshot } from "../bindings/Snapshot";
 import type { SnapshotSummary } from "../bindings/SnapshotSummary";
 import type { ToolStatus } from "../bindings/ToolStatus";
 import { api, toAppError } from "../lib/api";
+import { agentState, setupProblems, statusLine } from "../lib/health";
+import { AgentSetupHelp } from "./AgentSetupHelp";
 
 type Props = { onOpen: (snapshot: Snapshot) => void };
 
@@ -19,6 +21,7 @@ export function SetupScreen({ onOpen }: Props) {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [recent, setRecent] = useState<SnapshotSummary[]>([]);
+  const [view, setView] = useState<"home" | "settings">("home");
 
   useEffect(() => {
     api
@@ -63,65 +66,114 @@ export function SetupScreen({ onOpen }: Props) {
     }
   };
 
-  return (
-    <main className="mx-auto flex min-h-full max-w-4xl flex-col gap-8 px-6 py-10">
-      <header>
-        <h1 className="text-2xl font-semibold">ReviewLens</h1>
-        <p className="mt-1 text-sm text-zinc-400">
-          Revisa un pull request de GitHub por unidades de cambio, con tu propio agente.
-        </p>
-      </header>
+  const problems = health ? setupProblems(health) : [];
 
-      <section aria-labelledby="setup-title" className="rounded-lg border border-zinc-800 p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 id="setup-title" className="text-sm font-medium text-zinc-300">
-            Herramientas locales
-          </h2>
+  if (view === "settings") {
+    return (
+      <main className="mx-auto flex min-h-full max-w-4xl flex-col gap-8 px-6 py-10">
+        <header className="flex items-center gap-3">
           <button
             type="button"
-            onClick={check}
-            disabled={checking}
-            className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+            onClick={() => setView("home")}
+            className="rounded px-2 py-1 text-sm text-zinc-400 hover:bg-zinc-800"
           >
-            {checking ? "Verificando..." : "Verificar de nuevo"}
+            &larr; Volver
+          </button>
+          <h1 className="text-xl font-semibold">Configuracion</h1>
+        </header>
+      <section aria-labelledby="setup-title" className="rounded-lg border border-zinc-800 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 id="setup-title" className="text-sm font-medium text-zinc-300">
+              Herramientas locales
+            </h2>
+            <button
+              type="button"
+              onClick={check}
+              disabled={checking}
+              className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+            >
+              {checking ? "Verificando..." : "Verificar de nuevo"}
+            </button>
+          </div>
+          {health ? (
+            <ul className="space-y-2">
+              <ToolRow tool={health.git} />
+              <ToolRow
+                tool={health.gh}
+                extra={
+                  health.gh.found
+                    ? health.ghAccount
+                      ? `Cuenta activa: ${health.ghAccount}`
+                      : "gh no esta autenticado. Ejecuta `gh auth login` en la terminal."
+                    : undefined
+                }
+                warn={health.gh.found && !health.ghAccount}
+              />
+
+            </ul>
+          ) : (
+            <p className="text-sm text-zinc-500">{checking ? "Verificando..." : "Sin datos."}</p>
+          )}
+          <p className="mt-4 text-xs leading-relaxed text-zinc-500">
+            La autenticacion de GitHub la gestiona gh: la app no guarda tokens.
+          </p>
+        </section>
+
+        {health && (
+          <AgentPicker
+            health={health}
+            onChange={(kind) =>
+              api
+                .setAgent(kind)
+                .then(() => setHealth({ ...health, selectedAgent: kind }))
+                .catch((e) => setError(toAppError(e)))
+            }
+            onRecheck={check}
+            checking={checking}
+          />
+        )}
+
+        <Preferences />
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-full max-w-4xl flex-col gap-8 px-6 py-10">
+      <header className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold">ReviewLens</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Revisa un pull request de GitHub por unidades de cambio, con tu propio agente.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-3 pt-1 text-xs text-zinc-500">
+          <span>{health ? statusLine(health) : checking ? "Verificando..." : ""}</span>
+          <button
+            type="button"
+            onClick={() => setView("settings")}
+            className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+          >
+            Configuracion
           </button>
         </div>
-        {health ? (
-          <ul className="space-y-2">
-            <ToolRow tool={health.git} />
-            <ToolRow
-              tool={health.gh}
-              extra={
-                health.gh.found
-                  ? health.ghAccount
-                    ? `Cuenta activa: ${health.ghAccount}`
-                    : "gh no esta autenticado. Ejecuta `gh auth login` en la terminal."
-                  : undefined
-              }
-              warn={health.gh.found && !health.ghAccount}
-            />
+      </header>
 
+      {problems.length > 0 && (
+        <div role="status" className="flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/40 px-3 py-2 text-sm">
+          <ul className="flex-1 text-amber-200">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
           </ul>
-        ) : (
-          <p className="text-sm text-zinc-500">{checking ? "Verificando..." : "Sin datos."}</p>
-        )}
-        <p className="mt-4 text-xs leading-relaxed text-zinc-500">
-          La autenticacion de GitHub la gestiona gh: la app no guarda tokens.
-        </p>
-      </section>
-
-      {health && (
-        <AgentPicker
-          health={health}
-          onChange={(kind) =>
-            api
-              .setAgent(kind)
-              .then(() => setHealth({ ...health, selectedAgent: kind }))
-              .catch((e) => setError(toAppError(e)))
-          }
-          onRecheck={check}
-          checking={checking}
-        />
+          <button
+            type="button"
+            onClick={() => setView("settings")}
+            className="shrink-0 text-xs text-amber-200 underline hover:text-amber-100"
+          >
+            Revisar en Configuracion
+          </button>
+        </div>
       )}
 
       <form onSubmit={submit} className="space-y-2">
@@ -184,7 +236,6 @@ export function SetupScreen({ onOpen }: Props) {
         </section>
       )}
 
-      <Preferences />
     </main>
   );
 }
@@ -219,15 +270,6 @@ function ToolRow({
   );
 }
 
-function agentState(agent: AgentInfo): { label: string; tone: string } {
-  if (!agent.tool.found) return { label: "No instalado", tone: "text-zinc-400" };
-  if (!agent.tool.version) return { label: "No responde", tone: "text-red-400" };
-  if (!agent.supported) return { label: "Proximamente", tone: "text-zinc-400" };
-  if (agent.loggedIn === false) return { label: "Sin sesion", tone: "text-amber-400" };
-  if (agent.loggedIn === true) return { label: "Listo", tone: "text-emerald-400" };
-  return { label: "Sesion desconocida", tone: "text-amber-400" };
-}
-
 /** Selector del agente (BYOA). La sesion la maneja la CLI de cada proveedor. */
 function AgentPicker({
   health,
@@ -242,6 +284,9 @@ function AgentPicker({
 }) {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [opened, setOpened] = useState<AgentKind | null>(null);
+  const [helping, setHelping] = useState<AgentKind | null>(null);
+  const claude = health.agents.find((a) => a.kind === "claude-code");
+  const helperAvailable = Boolean(claude && agentState(claude).ready);
 
   const login = async (agent: AgentInfo) => {
     setLoginError(null);
@@ -307,6 +352,26 @@ function AgentPicker({
                         O ejecuta <code className="font-mono text-zinc-300">{agent.loginCommand}</code> en tu terminal.
                       </p>
                     </div>
+                  )}
+                </div>
+              )}
+              {!state.ready && (
+                <div className="pl-7">
+                  <button
+                    type="button"
+                    onClick={() => setHelping((k) => (k === agent.kind ? null : agent.kind))}
+                    aria-expanded={helping === agent.kind}
+                    className="mt-2 text-xs text-sky-400 hover:text-sky-300"
+                  >
+                    {helping === agent.kind ? "Ocultar ayuda" : "Ayudame a configurarlo"}
+                  </button>
+                  {helping === agent.kind && (
+                    <AgentSetupHelp
+                      agent={agent}
+                      helperAvailable={helperAvailable && agent.kind !== "claude-code"}
+                      onRecheck={onRecheck}
+                      checking={checking}
+                    />
                   )}
                 </div>
               )}

@@ -14,8 +14,8 @@ use reviewlens_core::StackInfo;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
-    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, Side, Snapshot,
-    SnapshotSummary, WorkspaceStatus,
+    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, SetupTurn, Side,
+    Snapshot, SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_core::{CodeSymbolKind, SymbolContext};
 use reviewlens_core::{FindingReview, FindingState};
@@ -295,6 +295,71 @@ async fn send_message(
         map.remove(&key);
     }
     result
+}
+
+/// Ayuda para configurar un agente: Claude Code explica los pasos a partir del diagnostico.
+/// Corre en un directorio vacio con herramientas de solo lectura: no ve codigo ni ejecuta nada.
+#[tauri::command]
+async fn agent_setup_help(
+    runs: State<'_, Runs>,
+    kind: AgentKind,
+    history: Vec<SetupTurn>,
+    question: String,
+    on_event: Channel<ChatEvent>,
+) -> Result<String, AppError> {
+    let agent = ClaudeCode::locate().ok_or_else(|| {
+        AppError::new(
+            ErrorCode::ToolNotFound,
+            "Para recibir ayuda necesitas Claude Code funcionando. Mientras tanto, sigue los pasos basicos de abajo.",
+        )
+    })?;
+    let target = catalog::probe_agent(kind)
+        .await
+        .ok_or_else(|| internal("Agente desconocido."))?;
+    let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+    let workdir = std::env::temp_dir().join("reviewlens-agent-setup");
+    std::fs::create_dir_all(&workdir).map_err(|e| internal(&e.to_string()))?;
+
+    let key = "setup".to_string();
+    let cancel = CancellationToken::new();
+    {
+        let mut map = runs
+            .0
+            .lock()
+            .map_err(|_| internal("Estado inconsistente."))?;
+        if map.contains_key(&key) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Ya hay una respuesta en curso.",
+            ));
+        }
+        map.insert(key.clone(), cancel.clone());
+    }
+    let mut runner = ClaudeChatRunner::new(agent, workdir, cancel);
+    let result = reviewlens_app::agent_setup_help(
+        &target,
+        &os,
+        &history,
+        &question,
+        &mut runner,
+        &mut |text| {
+            let _ = on_event.send(ChatEvent::TextDelta { text });
+        },
+    )
+    .await;
+    if let Ok(mut map) = runs.0.lock() {
+        map.remove(&key);
+    }
+    result
+}
+
+#[tauri::command]
+fn cancel_agent_setup_help(runs: State<'_, Runs>) {
+    if let Ok(map) = runs.0.lock()
+        && let Some(token) = map.get("setup")
+    {
+        token.cancel();
+    }
 }
 
 #[tauri::command]
@@ -656,6 +721,8 @@ pub fn run() {
             mark_snapshot_reviewed,
             set_agent,
             open_agent_login,
+            agent_setup_help,
+            cancel_agent_setup_help,
             import_pr,
             list_recent,
             open_snapshot,

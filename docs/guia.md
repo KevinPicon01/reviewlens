@@ -11,12 +11,25 @@ actualiza al abrir la app, al volver a la ventana y cada 5 minutos; sin red mues
 versión guardada.
 
 - Pestañas: Todos, Por revisar, Mis PRs, En progreso, Revisados y Cambiaron desde tu
-  revisión (GitHub reporta actividad posterior a tu último "revisado hasta aquí").
-- **Por revisar** muestra solo los PRs que te pidieron revisar a ti. Los pedidos a equipos
+  revisión.
+- Un PR queda **Revisado** al publicar tu revisión con **Finalizar revisión** (o al marcarlo
+  en la pestaña Delta). Pasa a **Cambiaron desde tu revisión** cuando el PR recibe un commit
+  nuevo; tus propios comentarios no cuentan como cambio.
+- **Por revisar** muestra solo los PRs que te pidieron revisar a ti y que no revisaste ya en
+  su commit actual. Los pedidos a equipos
   de los que eres parte (por ejemplo, por CODEOWNERS) no aparecen, porque en repos grandes
   suelen ser decenas que no te tocan.
 - Filtros por repositorio, drafts y bots, y búsqueda por título, autor, repo o `#número`.
 - Cada fila indica por qué aparece y con qué cuenta.
+
+Dentro de un PR, **Siguiente PR** abre el próximo de Por revisar sin volver al inicio.
+
+Arriba a la derecha se ve la cuenta de `gh` y el agente en uso. **Configuración** reúne las
+herramientas locales, el agente y las preferencias; si algo falla, el inicio muestra un
+aviso con un enlace ahí. Para un agente que no está listo, **Ayúdame a configurarlo**
+muestra lo que vio ReviewLens y le pide a Claude Code los pasos para arreglarlo, a partir de
+ese diagnóstico. Claude Code solo explica: no ejecuta comandos, no ve tus credenciales ni tu
+código, y los pasos los haces tú en la terminal.
 
 También puedes pegar la URL de cualquier PR. ReviewLens descarga su metadata y su diff con
 `gh` y guarda un **snapshot**: una foto inmutable del PR en un head concreto. Si el PR

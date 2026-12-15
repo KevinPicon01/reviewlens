@@ -2019,3 +2019,25 @@ fn compare_patches(previous: &[FileChange], current: &[FileChange]) -> PatchComp
     }
     comparison
 }
+
+/// Ayuda para configurar un agente: valida la pregunta, acota el historial y reenvia el
+/// texto parcial. El runner corre sin acceso a codigo ni a comandos.
+pub async fn agent_setup_help<R: ChatRunner>(
+    target: &reviewlens_core::AgentInfo,
+    os: &str,
+    history: &[reviewlens_core::SetupTurn],
+    question: &str,
+    runner: &mut R,
+    on_delta: &mut (dyn FnMut(String) + Send),
+) -> Result<String, AppError> {
+    let question = question.trim();
+    if question.is_empty() || question.chars().count() > MAX_QUESTION_CHARS {
+        return Err(invalid("La pregunta esta vacia o es demasiado larga."));
+    }
+    let recent = &history[history.len().saturating_sub(SETUP_HISTORY_TURNS)..];
+    let prompt = reviewlens_analysis::setup::build_setup_prompt(target, os, recent, question);
+    runner.run(prompt, on_delta, &mut |_, _| {}).await
+}
+
+/// Turnos previos que se envian al ayudante de configuracion.
+pub const SETUP_HISTORY_TURNS: usize = 12;

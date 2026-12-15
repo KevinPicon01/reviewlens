@@ -5,6 +5,7 @@
 pub mod chat;
 mod prompt;
 mod rules;
+pub mod setup;
 
 use std::collections::HashSet;
 use std::future::Future;
