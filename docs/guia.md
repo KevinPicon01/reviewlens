@@ -50,7 +50,9 @@ Al abrir un bloque ves, en este orden:
 2. **Hallazgos por verificar**, de a uno, del más grave al menos grave. Las flechas a los lados
    (o las del teclado) pasan al siguiente; los puntos de arriba muestran cuáles ya atendiste y en
    el último aparece **Siguiente bloque**. El estado se marca con los botones Pendiente,
-   Verificado leyendo el código, Reproducido o Descartado. Cada hallazgo tiene el problema en
+   Verificado leyendo el código, Reproducido o Descartado. La tarjeta muestra primero el título
+   y el código con colores; **Por qué es un problema** y **Qué propone** quedan plegados para
+   leerlos solo si hace falta. Cada hallazgo tiene el problema en
    una frase, su confianza y severidad, la explicación con un escenario concreto, el impacto
    y una **sugerencia** de qué cambiar y qué test agregar. **Copiar prompt para agente** copia
    instrucciones con la ubicación, el código, el problema y la solución, para pasárselas a otro

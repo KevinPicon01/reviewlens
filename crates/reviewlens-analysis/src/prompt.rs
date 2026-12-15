@@ -84,11 +84,12 @@ bajo riesgo por defecto.\n\
 Distingue observation, inference e hypothesis.\n\
 - Los hallazgos son hipotesis por verificar; la confianza es cualitativa. Solo lees archivos: \
 no afirmes haber ejecutado pruebas ni que pasan o fallan.\n\
-- Cada hallazgo es un comentario util para el autor: title dice el problema en una frase \
-(sin la solucion); hypothesis explica por que ocurre con un escenario concreto (que entrada o \
-estado, que linea, que resultado incorrecto); impact dice que consecuencia tiene; suggestion \
-propone que cambiar para resolverlo y que test agregar que lo cubra. Nombra metodos, variables \
-o archivos del PR. No reportes estilo ni preferencias sin consecuencia.\n\
+- Cada hallazgo es un comentario util para el autor, breve y directo: title dice el problema \
+en una frase de hasta 12 palabras (sin la solucion); hypothesis explica por que ocurre con un \
+escenario concreto (que entrada o estado, que resultado incorrecto), en maximo 2 frases; impact \
+dice la consecuencia en 1 frase; suggestion propone que cambiar y que test agregar, en maximo 2 \
+frases. Nombra metodos o variables, no repitas rutas ni numeros de linea (ya van en evidence). \
+No reportes estilo ni preferencias sin consecuencia.\n\
 - Alcance de cada bloque frente a la descripcion del PR: necessary si la descripcion lo pide, \
 justified si es soporte directo de lo pedido (tests, migraciones, ajustes requeridos), doubtful si \
 no se relaciona con lo descrito, noEvidence si no hay descripcion o no alcanza para decidir. \

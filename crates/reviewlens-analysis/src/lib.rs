@@ -21,7 +21,7 @@ pub use prompt::{build_prompt, output_schema};
 pub use rules::apply_rules;
 
 /// Cambia cuando cambia el prompt o el esquema; se guarda con cada analisis.
-pub const PROMPT_VERSION: &str = "analysis-v3";
+pub const PROMPT_VERSION: &str = "analysis-v4";
 pub const UNCLASSIFIED_TITLE: &str = "Sin clasificar";
 
 #[derive(Debug, Clone, Copy)]

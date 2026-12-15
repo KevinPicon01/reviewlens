@@ -212,10 +212,16 @@ fn caso7_schema_and_prompt_ask_for_title_and_suggestion() {
     let frags = inventory(&s);
     let refs: Vec<&reviewlens_core::Fragment> = frags.iter().collect();
     let prompt = reviewlens_analysis::build_prompt(&s, &refs);
-    for needle in ["title", "suggestion", "escenario"] {
+    for needle in [
+        "title",
+        "suggestion",
+        "escenario",
+        "maximo 2 frases",
+        "12 palabras",
+    ] {
         assert!(prompt.contains(needle), "prompt sin {needle}");
     }
-    assert_eq!(reviewlens_analysis::PROMPT_VERSION, "analysis-v3");
+    assert_eq!(reviewlens_analysis::PROMPT_VERSION, "analysis-v4");
 }
 
 /// Caso 8: titulo y sugerencia se conservan y una salida antigua sigue valiendo.

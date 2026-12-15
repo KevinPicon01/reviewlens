@@ -392,14 +392,16 @@ export function BlockView({
       )}
 
       {block.evidence.length > 0 && (
-        <section aria-labelledby="key-code-title" className="space-y-3">
-          <h3 id="key-code-title" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-            Codigo clave del bloque
-          </h3>
-          {block.evidence.map((e, i) => (
-            <CodeExcerpt key={i} evidence={e} suggestion="" {...excerptProps} />
-          ))}
-        </section>
+        <details open={block.findings.length === 0} className="space-y-3">
+          <summary className="cursor-pointer text-xs font-medium uppercase tracking-wide text-zinc-500 hover:text-zinc-300">
+            Otras lineas que el agente sugiere mirar ({block.evidence.length})
+          </summary>
+          <div className="mt-3 space-y-3">
+            {block.evidence.map((e, i) => (
+              <CodeExcerpt key={i} evidence={e} suggestion="" {...excerptProps} />
+            ))}
+          </div>
+        </details>
       )}
 
       <section aria-labelledby="diff-title" className="space-y-2">
@@ -465,6 +467,19 @@ const SEVERITY_TONE = {
   minor: "border-l-amber-400 bg-amber-400/10 text-amber-300",
   info: "border-l-sky-500 bg-sky-500/10 text-sky-300",
 } as const;
+
+/** Seccion plegada, cerrada por defecto, para que la tarjeta se lea de un vistazo. */
+function Fold({ label, tone = "text-zinc-200", children }: { label: string; tone?: string; children: React.ReactNode }) {
+  return (
+    <details className="group rounded-md border border-zinc-800 bg-zinc-900/40 open:bg-zinc-900/70">
+      <summary className={`flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium ${tone} hover:bg-zinc-800/50`}>
+        <span className="text-zinc-500 transition-transform group-open:rotate-90">&rsaquo;</span>
+        {label}
+      </summary>
+      <div className="px-3 pb-3 pl-7 text-sm leading-relaxed text-zinc-300">{children}</div>
+    </details>
+  );
+}
 
 function FindingCarousel({
   findings,
@@ -619,6 +634,7 @@ function FindingCard({
   const [copied, setCopied] = useState<string | null>(null);
   const tone = SEVERITY_TONE[finding.severity];
   const hasTitle = finding.title.trim().length > 0;
+  const [first, ...rest] = finding.evidence;
 
   const copyPrompt = async () => {
     const first = finding.evidence[0] ?? null;
@@ -643,7 +659,7 @@ function FindingCard({
           {SEVERITY[finding.severity]}
         </span>
         <div className="min-w-0 flex-1">
-          <h4 className={`font-semibold leading-snug ${discarded ? "text-zinc-500 line-through" : "text-zinc-100"}`}>
+          <h4 className={`text-[17px] font-semibold leading-snug tracking-tight ${discarded ? "text-zinc-500 line-through" : "text-white"}`}>
             {findingTitle(finding)}
           </h4>
           <p className="mt-0.5 text-[11px] text-zinc-500">
@@ -671,32 +687,43 @@ function FindingCard({
       )}
       {(
         <div className="space-y-3 px-4 pb-4 pt-3">
-          <dl className="space-y-2 text-[13px] leading-relaxed">
-            {hasTitle && (
-              <div>
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Problema</dt>
-                <dd className="text-zinc-200">{finding.hypothesis}</dd>
-              </div>
-            )}
-            {finding.impact.trim() && (
-              <div>
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Impacto</dt>
-                <dd className="text-zinc-300">{finding.impact}</dd>
-              </div>
-            )}
-            {finding.suggestion.trim() && (
-              <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-emerald-400">Sugerencia</dt>
-                <dd className="text-zinc-200">{finding.suggestion}</dd>
-              </div>
-            )}
-          </dl>
-          {finding.evidence.length > 0 ? (
-            finding.evidence.map((e, i) => (
-              <CodeExcerpt key={i} evidence={e} suggestion={findingComment(finding)} {...excerptProps} />
-            ))
+          {first ? (
+            <CodeExcerpt evidence={first} suggestion={findingComment(finding)} {...excerptProps} />
           ) : (
-            <p className="text-xs text-zinc-500">El agente no cito lineas para este hallazgo.</p>
+            <p className="text-sm text-zinc-500">El agente no cito lineas para este hallazgo.</p>
+          )}
+          {rest.length > 0 && (
+            <details className="group">
+              <summary className="cursor-pointer text-xs text-zinc-400 hover:text-zinc-200">
+                {rest.length === 1 ? "Ver otra parte del codigo relacionada" : `Ver ${rest.length} partes mas del codigo relacionadas`}
+              </summary>
+              <div className="mt-2 space-y-3">
+                {rest.map((e, i) => (
+                  <CodeExcerpt key={i} evidence={e} suggestion={findingComment(finding)} {...excerptProps} />
+                ))}
+              </div>
+            </details>
+          )}
+          {hasTitle && finding.hypothesis.trim() && (
+            <Fold label="Por que es un problema">
+              <p>{finding.hypothesis}</p>
+              {finding.impact.trim() && (
+                <p className="mt-2 text-zinc-400">
+                  <span className="font-medium text-zinc-300">Impacto: </span>
+                  {finding.impact}
+                </p>
+              )}
+            </Fold>
+          )}
+          {!hasTitle && finding.impact.trim() && (
+            <Fold label="Impacto">
+              <p>{finding.impact}</p>
+            </Fold>
+          )}
+          {finding.suggestion.trim() && (
+            <Fold label="Que propone" tone="text-emerald-300">
+              <p>{finding.suggestion}</p>
+            </Fold>
           )}
           <div className="flex items-center gap-3 text-xs">
             <button type="button" onClick={copyPrompt} className="text-zinc-400 hover:text-zinc-200" title="Instrucciones para que otro agente verifique y corrija el hallazgo">

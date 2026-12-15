@@ -5,10 +5,11 @@ import type { Evidence } from "../bindings/Evidence";
 import type { FileChange } from "../bindings/FileChange";
 import { api, reviewApi, toAppError } from "../lib/api";
 import { type Anchor, draftsInRange, evidenceExcerpt, generalBody } from "../lib/excerpt";
+import { evidenceLabel, highlightLine, languageFor } from "../lib/highlight";
 
-const EVIDENCE_KIND = { observation: "Observacion", inference: "Inferencia", hypothesis: "Hipotesis" } as const;
-const KIND_TONE = { observation: "text-sky-300", inference: "text-violet-300", hypothesis: "text-amber-300" } as const;
-const ROW_TONE = { ADD: "bg-emerald-950/50", DELETE: "bg-red-950/50", CONTEXT: "" } as const;
+const ROW_TONE = { ADD: "bg-emerald-500/[0.07]", DELETE: "bg-red-500/[0.08]", CONTEXT: "" } as const;
+const PREVIEW_LINES = 12;
+const HIT = "bg-amber-300/[0.09] shadow-[inset_3px_0_0_0_rgb(251_191_36)]";
 const PREFIX = { ADD: "+", DELETE: "-", CONTEXT: " " } as const;
 
 type Props = {
@@ -25,17 +26,26 @@ type Props = {
 /** Lineas que cita la evidencia, resaltadas, con su nota y un comentario anclado ahi mismo. */
 export function CodeExcerpt({ snapshotId, files, evidence, drafts, suggestion, onDraftsChanged, onOpenInDiff }: Props) {
   const excerpt = evidenceExcerpt(files, evidence);
+  const [expanded, setExpanded] = useState(false);
+  const long = excerpt.lines.length > PREVIEW_LINES + 2;
+  const shown = long && !expanded ? excerpt.lines.slice(0, PREVIEW_LINES) : excerpt.lines;
   const range =
     evidence.startLine === evidence.endLine ? `${evidence.startLine}` : `${evidence.startLine}-${evidence.endLine}`;
   const existing = draftsInRange(drafts, evidence);
+  const language = languageFor(evidence.path);
+  const label = evidenceLabel(evidence.kind);
+  const name = evidence.path.split("/").pop() ?? evidence.path;
 
   return (
     <figure className="overflow-hidden rounded-md border border-zinc-800 bg-zinc-950">
       <figcaption className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs">
-        <span className={`shrink-0 font-medium ${KIND_TONE[evidence.kind]}`}>{EVIDENCE_KIND[evidence.kind]}</span>
-        <span className="min-w-0 truncate font-mono text-zinc-300" title={`${evidence.path}:${range}`}>
-          {evidence.path}:{range}
+        <span className="min-w-0 truncate text-zinc-300" title={evidence.path}>
+          <span className="font-medium text-zinc-100">{name}</span>
+          <span className="text-zinc-500"> &middot; {evidence.startLine === evidence.endLine ? "linea" : "lineas"} {range}</span>
         </span>
+        {label && (
+          <span className="shrink-0 rounded bg-violet-500/15 px-1.5 py-px text-[11px] text-violet-300">{label}</span>
+        )}
         {evidence.side === "LEFT" && <span className="shrink-0 text-zinc-500">(version anterior)</span>}
         {excerpt.inDiff && (
           <button
@@ -47,29 +57,32 @@ export function CodeExcerpt({ snapshotId, files, evidence, drafts, suggestion, o
           </button>
         )}
       </figcaption>
-      {evidence.note && <p className="border-b border-zinc-900 px-3 py-1.5 text-xs text-zinc-300">{evidence.note}</p>}
+      {evidence.note && (
+        <p className="border-b border-zinc-900 px-3 py-1.5 text-[13px] text-zinc-400">{evidence.note}</p>
+      )}
       {excerpt.inDiff ? (
-        <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
+        <div className="overflow-x-auto">
+        <table className="min-w-full border-collapse font-mono text-[12.5px] leading-[1.6]">
           <colgroup>
             <col className="w-10" />
             <col className="w-10" />
             <col />
           </colgroup>
           <tbody>
-            {excerpt.lines.map(({ line, highlighted }) => (
+            {shown.map(({ line, highlighted }) => (
               <tr
                 key={line.id}
-                className={highlighted ? "bg-amber-400/10 shadow-[inset_3px_0_0_0_rgb(251_191_36)]" : ROW_TONE[line.kind]}
+                className={highlighted ? HIT : `${ROW_TONE[line.kind]} opacity-60`}
               >
-                <td className="select-none px-1.5 text-right align-top text-zinc-600">{line.oldLine ?? ""}</td>
-                <td className="select-none px-1.5 text-right align-top text-zinc-600">{line.newLine ?? ""}</td>
-                <td className={`whitespace-pre-wrap break-all px-2 ${highlighted ? "text-zinc-100" : "text-zinc-400"}`}>
+                <td className="w-10 select-none px-1.5 text-right align-top text-zinc-600">{line.oldLine ?? ""}</td>
+                <td className="w-10 select-none px-1.5 text-right align-top text-zinc-600">{line.newLine ?? ""}</td>
+                <td className="code whitespace-pre px-2 pr-4">
                   <span
                     className={`select-none ${line.kind === "ADD" ? "text-emerald-400" : line.kind === "DELETE" ? "text-red-400" : "text-zinc-600"}`}
                   >
-                    {PREFIX[line.kind]}
+                    {PREFIX[line.kind]}{" "}
                   </span>
-                  {line.content}
+                  <span dangerouslySetInnerHTML={{ __html: highlightLine(line.content, language) }} />
                 </td>
               </tr>
             ))}
@@ -82,8 +95,22 @@ export function CodeExcerpt({ snapshotId, files, evidence, drafts, suggestion, o
                 </td>
               </tr>
             )}
+            {long && (
+              <tr>
+                <td colSpan={3} className="px-3 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((v) => !v)}
+                    className="font-sans text-xs text-sky-400 hover:text-sky-300"
+                  >
+                    {expanded ? "Ver menos" : `Ver ${excerpt.lines.length - PREVIEW_LINES} lineas mas`}
+                  </button>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+        </div>
       ) : (
         <OutsideDiff snapshotId={snapshotId} fileIndex={excerpt.fileIndex} evidence={evidence} />
       )}
@@ -124,7 +151,8 @@ function OutsideDiff({ snapshotId, fileIndex, evidence }: { snapshotId: string; 
       </p>
       {error && <p className="px-3 py-1 text-xs text-red-400">{error}</p>}
       {lines && (
-        <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
+        <div className="overflow-x-auto">
+        <table className="min-w-full border-collapse font-mono text-[12.5px] leading-[1.6]">
           <colgroup>
             <col className="w-10" />
             <col />
@@ -133,16 +161,18 @@ function OutsideDiff({ snapshotId, fileIndex, evidence }: { snapshotId: string; 
             {lines.map((l) => {
               const hit = l.number >= start && l.number <= end;
               return (
-                <tr key={l.number} className={hit ? "bg-amber-400/10 shadow-[inset_3px_0_0_0_rgb(251_191_36)]" : ""}>
-                  <td className="select-none px-1.5 text-right align-top text-zinc-600">{l.number}</td>
-                  <td className={`whitespace-pre-wrap break-all px-2 ${hit ? "text-zinc-100" : "text-zinc-400"}`}>
-                    {l.content}
-                  </td>
+                <tr key={l.number} className={hit ? HIT : "opacity-60"}>
+                  <td className="w-10 select-none px-1.5 text-right align-top text-zinc-600">{l.number}</td>
+                  <td
+                    className="code whitespace-pre px-2 pr-4"
+                    dangerouslySetInnerHTML={{ __html: highlightLine(l.content, languageFor(evidence.path)) }}
+                  />
                 </tr>
               );
             })}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
