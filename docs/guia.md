@@ -134,6 +134,8 @@ estado de resolución, los hilos se muestran igual con un aviso y sin esos boton
 **Finalizar revision** abre el diálogo final:
 
 1. Elige la decisión: Comentar, Aprobar o Solicitar cambios, y escribe el resumen.
+   En **Comentarios a publicar** aparecen tus borradores, marcados: desmarca los que no
+   quieras enviar. No hace falta aprobarlos antes en la pestaña Borradores.
 2. Pulsa **Ver vista previa**: verás la identidad de `gh`, el repositorio, el SHA, el cuerpo
    exacto y cada comentario, con avisos (bloques sin revisar, aprobar tu propio PR...).
 3. Confirma para publicar. Cualquier cambio posterior invalida la vista previa.

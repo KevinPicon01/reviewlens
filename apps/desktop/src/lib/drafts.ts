@@ -35,3 +35,20 @@ export const STATUS_LABEL: Record<DraftStatus, { text: string; tone: string }> =
   discarded: { text: "Descartado", tone: "text-zinc-500" },
   published: { text: "Publicado", tone: "text-sky-300" },
 };
+
+/**
+ * Que hacer al finalizar la revision: los borradores pendientes o aprobados son candidatos;
+ * los pendientes que la persona no desmarco se aprueban antes de la vista previa. Los
+ * obsoletos no pueden ir hasta reanclarlos.
+ */
+export function finishPlan<T extends { id: string; status: DraftStatus }>(
+  drafts: T[],
+  excluded: Set<string>,
+): { candidates: T[]; toApprove: T[]; blocked: T[] } {
+  const candidates = drafts.filter((d) => d.status === "pending" || d.status === "approved");
+  return {
+    candidates,
+    toApprove: candidates.filter((d) => d.status === "pending" && !excluded.has(d.id)),
+    blocked: drafts.filter((d) => d.status === "obsolete"),
+  };
+}

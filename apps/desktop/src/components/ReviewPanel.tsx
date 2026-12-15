@@ -7,7 +7,7 @@ import type { ReviewEvent } from "../bindings/ReviewEvent";
 import type { ReviewPreview } from "../bindings/ReviewPreview";
 import type { Selection } from "../bindings/Selection";
 import { reviewApi, toAppError } from "../lib/api";
-import { type DraftAction, STATUS_LABEL, draftActions, isActive } from "../lib/drafts";
+import { type DraftAction, STATUS_LABEL, draftActions, finishPlan, isActive } from "../lib/drafts";
 import type { CommentPreview } from "../bindings/CommentPreview";
 
 export function anchorLabel(d: { path: string | null; line: number | null; startLine: number | null; side: string }) {
@@ -330,10 +330,17 @@ export function ReviewDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(0);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const dialog = useRef<HTMLDialogElement>(null);
+  const plan = finishPlan(drafts, excluded);
 
   useEffect(() => {
     dialog.current?.showModal();
+    reviewApi
+      .drafts(snapshotId)
+      .then(setDrafts)
+      .catch(() => setDrafts([]));
     reviewApi
       .publications(snapshotId)
       .then((all) => setUnconfirmed(all.filter((p) => p.status === "unknown").length))
@@ -341,12 +348,26 @@ export function ReviewDialog({
   }, [snapshotId]);
 
   // Cualquier cambio invalida la vista previa: la confirmacion es de un contenido exacto.
-  useEffect(() => setPreview(null), [event, body]);
+  useEffect(() => setPreview(null), [event, body, excluded]);
+
+  const toggle = (id: string) =>
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const doPreview = async () => {
     setBusy(true);
     setError(null);
     try {
+      // Los borradores marcados se aprueban aqui: no hace falta aprobarlos uno por uno antes.
+      if (plan.toApprove.length > 0) {
+        await Promise.all(plan.toApprove.map((d) => reviewApi.approveDraft(d.id, d.version)));
+        setDrafts(await reviewApi.drafts(snapshotId));
+        onPublished();
+      }
       setPreview(await reviewApi.preview(snapshotId, event, body));
     } catch (e) {
       setError(toAppError(e));
@@ -412,6 +433,40 @@ export function ReviewDialog({
                 <span className="text-xs text-zinc-500">{e.hint}</span>
               </label>
             ))}
+          </fieldset>
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">
+              Comentarios a publicar
+            </legend>
+            {plan.candidates.length === 0 && (
+              <p className="text-xs text-zinc-500">No tienes comentarios en borrador; puedes publicar solo la decision.</p>
+            )}
+            {plan.candidates.map((d) => (
+              <label key={d.id} className="flex cursor-pointer items-start gap-2 overflow-hidden rounded border border-zinc-800 p-2">
+                <input
+                  type="checkbox"
+                  checked={d.status === "approved" || !excluded.has(d.id)}
+                  disabled={d.status === "approved"}
+                  onChange={() => toggle(d.id)}
+                  className="mt-0.5 accent-sky-500"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs text-sky-300" title={anchorLabel(d)}>
+                    {d.path ? `${d.path.split("/").pop()} · lineas ${anchorLabel(d).split(":").pop()}` : "Comentario general"}
+                  </span>
+                  <span className="line-clamp-2 text-xs text-zinc-300">{d.body}</span>
+                  {d.status === "approved" && (
+                    <span className="text-[11px] text-zinc-500">Ya aprobado. Para quitarlo, descartalo en Borradores.</span>
+                  )}
+                </span>
+              </label>
+            ))}
+            {plan.blocked.length > 0 && (
+              <p className="text-xs text-amber-300">
+                {plan.blocked.length} comentario(s) quedaron obsoletos porque su linea cambio; reanclalos en Borradores
+                para incluirlos.
+              </p>
+            )}
           </fieldset>
           <div>
             <label htmlFor="review-body" className="mb-1 block text-xs font-medium uppercase tracking-wide text-zinc-500">
