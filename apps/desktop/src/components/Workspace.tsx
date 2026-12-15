@@ -81,6 +81,15 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
 
   const [selection, setSelection] = useState<Selection | null>(null);
   const [aside, setAside] = useState<"chat" | "drafts" | "threads">("chat");
+  const [asideOpen, setAsideOpen] = useState(() => localStorage.getItem("workspace.asideOpen") !== "false");
+  const toggleAside = (open: boolean) => {
+    setAsideOpen(open);
+    localStorage.setItem("workspace.asideOpen", String(open));
+  };
+  const openAside = (t: "chat" | "drafts" | "threads") => {
+    setAside(t);
+    toggleAside(true);
+  };
   const mainRef = useRef<HTMLElement>(null);
   // Snapshot cuyo estado ya se restauro; hasta entonces no se guarda nada encima.
   const restoredFor = useRef<string | null>(null);
@@ -507,8 +516,49 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
           )}
         </main>
 
-        <aside aria-label="Asistente y comentarios" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
-          <div role="tablist" className="flex border-b border-zinc-800 text-xs">
+        {!asideOpen && (
+          <nav aria-label="Asistente y comentarios" className="flex w-11 shrink-0 flex-col items-center gap-1 border-l border-zinc-800 py-2">
+            <button
+              type="button"
+              onClick={() => toggleAside(true)}
+              title="Mostrar panel"
+              aria-label="Mostrar panel"
+              className="mb-2 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              «
+            </button>
+            {(["chat", "drafts", "threads"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => openAside(t)}
+                title={t === "chat" ? "Chat" : t === "drafts" ? "Borradores" : "Conversaciones"}
+                className="relative rounded-md px-1 py-3 text-[11px] text-zinc-400 [writing-mode:vertical-rl] hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                {t === "chat" ? "Chat" : t === "drafts" ? "Borradores" : "Conversaciones"}
+                {t === "drafts" && pendingDrafts > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 rounded-full bg-sky-600 px-1 text-[9px] text-white [writing-mode:horizontal-tb]">
+                    {pendingDrafts}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
+        <aside
+          aria-label="Asistente y comentarios"
+          className={asideOpen ? "flex w-96 shrink-0 flex-col border-l border-zinc-800" : "hidden"}
+        >
+          <div role="tablist" className="flex items-stretch border-b border-zinc-800 text-xs">
+            <button
+              type="button"
+              onClick={() => toggleAside(false)}
+              title="Minimizar panel"
+              aria-label="Minimizar panel"
+              className="px-2.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              »
+            </button>
             {(["chat", "drafts", "threads"] as const).map((t) => (
               <button
                 key={t}
@@ -532,7 +582,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
               onReference={openReference}
               onDraft={(text) => {
                 setPrefill(text);
-                setAside("drafts");
+                openAside("drafts");
               }}
             />
           </div>

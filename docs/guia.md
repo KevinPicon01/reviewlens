@@ -132,11 +132,19 @@ del scroll, el panel derecho y la selección donde lo dejaste.
 
 ## 4b. Conversaciones existentes
 
-La pestaña **Conversaciones** muestra los hilos de revisión que ya existen en GitHub, agrupados
-con sus respuestas. Haz clic en la ubicación para ir a esa línea del diff. Primero aparecen
-los hilos abiertos, luego los obsoletos (su línea ya no existe) y al final los resueltos, que
-se ocultan salvo que marques **Mostrar resueltos**. Para responder, escribe el texto, pulsa
-**Responder** y luego **Confirmar**: antes de enviar se indica con qué cuenta se publicará.
+La pestaña **Conversaciones** muestra los hilos de revisión que ya existen en GitHub. Cada hilo
+es una tarjeta con el archivo, las líneas y su estado (Abierto o Resuelto); haz clic en el
+encabezado para plegarla. El comentario se muestra con formato: el título en negrita y las
+secciones **Impacto** y **Sugerencia** separadas. Las respuestas quedan detrás de **Ver N
+respuestas**. **Ver código** lleva a esa línea del diff.
+
+Primero aparecen los hilos abiertos, luego los obsoletos (su línea ya no existe) y al final los
+resueltos, que se ocultan salvo que pulses **Ver resueltos**. Para responder, pulsa
+**Responder**, escribe el texto, pulsa **Enviar** y luego **Confirmar**: antes de enviar se
+indica con qué cuenta se publicará.
+
+El panel lateral (Chat, Borradores y Conversaciones) se minimiza con **»** y queda como una
+franja con accesos a cada pestaña; **«** lo vuelve a abrir. La app recuerda la elección.
 
 **Resolver** y **Reabrir** también piden confirmación con la cuenta. La app consulta el estado
 actual en GitHub antes de cambiarlo: si el hilo ya estaba en ese estado no hace nada, y si tu
