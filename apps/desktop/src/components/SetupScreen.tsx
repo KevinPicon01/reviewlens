@@ -11,6 +11,7 @@ import type { ToolStatus } from "../bindings/ToolStatus";
 import { api, toAppError } from "../lib/api";
 import { agentState, setupProblems, statusLine } from "../lib/health";
 import { AgentSetupHelp } from "./AgentSetupHelp";
+import { GearIcon, LinkIcon, LogoMark } from "./Icons";
 
 type Props = { onOpen: (snapshot: Snapshot) => void };
 
@@ -138,29 +139,36 @@ export function SetupScreen({ onOpen }: Props) {
     );
   }
 
+  const healthy = problems.length === 0;
+
   return (
-    <main className="mx-auto flex min-h-full max-w-4xl flex-col gap-8 px-6 py-10">
-      <header className="flex items-start gap-4">
+    <main className="mx-auto flex min-h-full max-w-5xl flex-col gap-6 px-8 py-8">
+      <header className="flex items-center gap-3">
+        <LogoMark />
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold">ReviewLens</h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Revisa un pull request de GitHub por unidades de cambio, con tu propio agente.
-          </p>
+          <h1 className="text-lg font-semibold tracking-tight">ReviewLens</h1>
+          <p className="text-xs text-zinc-500">Revisa pull requests por unidades de cambio, con tu propio agente.</p>
         </div>
-        <div className="flex shrink-0 items-center gap-3 pt-1 text-xs text-zinc-500">
-          <span>{health ? statusLine(health) : checking ? "Verificando..." : ""}</span>
-          <button
-            type="button"
-            onClick={() => setView("settings")}
-            className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
-          >
-            Configuracion
-          </button>
-        </div>
+        <span className="flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-xs text-zinc-300">
+          <span
+            className={`h-2 w-2 rounded-full ${!health ? "bg-zinc-500" : healthy ? "bg-emerald-400" : "bg-amber-400"}`}
+            aria-hidden="true"
+          />
+          {health ? statusLine(health) : checking ? "Verificando..." : "Sin datos"}
+        </span>
+        <button
+          type="button"
+          onClick={() => setView("settings")}
+          aria-label="Configuracion"
+          title="Configuracion"
+          className="rounded-lg border border-zinc-800 p-2 text-zinc-300 hover:bg-zinc-800"
+        >
+          <GearIcon />
+        </button>
       </header>
 
       {problems.length > 0 && (
-        <div role="status" className="flex items-start gap-3 rounded-md border border-amber-800 bg-amber-950/40 px-3 py-2 text-sm">
+        <div role="status" className="flex items-start gap-3 rounded-xl border border-amber-800/70 bg-amber-950/30 px-4 py-3 text-sm">
           <ul className="flex-1 text-amber-200">
             {problems.map((p) => (
               <li key={p}>{p}</li>
@@ -176,32 +184,33 @@ export function SetupScreen({ onOpen }: Props) {
         </div>
       )}
 
-      <form onSubmit={submit} className="space-y-2">
-        <label htmlFor="pr-url" className="block text-sm font-medium text-zinc-300">
+      <form onSubmit={submit} className="space-y-1.5">
+        <label htmlFor="pr-url" className="sr-only">
           URL del pull request
         </label>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-1.5 pl-3 focus-within:border-zinc-600">
+          <LinkIcon className="h-4 w-4 shrink-0 text-zinc-500" />
           <input
             id="pr-url"
             type="url"
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
-            placeholder="https://github.com/owner/repo/pull/123"
+            placeholder="Pega la URL de un PR de GitHub para abrirlo"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm placeholder:text-zinc-600"
+            className="min-w-0 flex-1 bg-transparent py-1.5 text-sm placeholder:text-zinc-600 focus:outline-none"
           />
           <button
             type="submit"
             disabled={!ghReady || importing || !url.trim()}
-            className="rounded-md bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {importing ? "Importando..." : "Importar"}
+            {importing ? "Abriendo..." : "Abrir"}
           </button>
         </div>
         {error && (
-          <p role="alert" className="text-sm text-red-400">
+          <p role="alert" className="px-1 text-sm text-red-400">
             {error.message}
           </p>
         )}
@@ -210,32 +219,31 @@ export function SetupScreen({ onOpen }: Props) {
       <InboxPanel ready={ghReady} onOpen={onOpen} />
 
       {recent.length > 0 && (
-        <section aria-labelledby="recent-title">
-          <h2 id="recent-title" className="mb-2 text-sm font-medium text-zinc-300">
+        <section aria-labelledby="recent-title" className="space-y-3">
+          <h2 id="recent-title" className="text-sm font-medium text-zinc-400">
             Abiertos recientemente
           </h2>
-          <ul className="divide-y divide-zinc-800 rounded-lg border border-zinc-800">
-            {recent.map((item) => (
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {recent.slice(0, 6).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
                   onClick={() => openRecent(item.id)}
-                  className="flex w-full items-baseline gap-3 px-3 py-2 text-left text-sm hover:bg-zinc-900"
+                  className="flex h-full w-full flex-col gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/30 p-3 text-left hover:border-zinc-700 hover:bg-zinc-900/70"
                 >
-                  <span className="shrink-0 font-mono text-xs text-zinc-500">
-                    {item.owner}/{item.repo}#{item.number}
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    {item.repo}#{item.number}
                   </span>
-                  <span className="min-w-0 flex-1 truncate" title={item.title}>
+                  <span className="line-clamp-2 text-sm leading-snug text-zinc-200" title={item.title}>
                     {item.title}
                   </span>
-                  <span className="shrink-0 text-xs text-zinc-500">{item.author}</span>
+                  <span className="mt-auto text-xs text-zinc-500">{item.author}</span>
                 </button>
               </li>
             ))}
           </ul>
         </section>
       )}
-
     </main>
   );
 }
