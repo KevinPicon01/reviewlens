@@ -14,7 +14,8 @@ import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
-import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { PrSummary } from "./PrSummary";
 import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
@@ -328,15 +329,24 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
             ))}
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => setMode((m) => (m === "split" ? "unified" : "split"))}
-          aria-pressed={mode === "split"}
-          className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
-          title="Alternar vista (S)"
+        <div
+          role="group"
+          aria-label="Vista del diff"
+          title="Como se muestra el codigo: una columna con - y +, o antes y despues en dos columnas (S)"
+          className="flex overflow-hidden rounded border border-zinc-700 text-xs"
         >
-          {mode === "split" ? "Unificado" : "Lado a lado"}
-        </button>
+          {(["unified", "split"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`px-2 py-1 ${mode === m ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800"}`}
+            >
+              {m === "unified" ? "Unificado" : "Lado a lado"}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={refresh}
@@ -490,9 +500,12 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
                   onNextBlock={
                     selectedBlock < analysis.blocks.length - 1 ? () => setSelectedBlock(selectedBlock + 1) : null
                   }
+                  onPrevBlock={selectedBlock > 0 ? () => setSelectedBlock(selectedBlock - 1) : null}
+                  onSummary={() => setSelectedBlock(-1)}
+                  index={selectedBlock}
                 />
               ) : (
-                <AnalysisSummary analysis={analysis} snapshot={snapshot} />
+                <PrSummary analysis={analysis} snapshot={snapshot} onOpenBlock={setSelectedBlock} />
               )
             ) : (
               <p className="p-6 text-sm text-zinc-500">

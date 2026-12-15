@@ -16,8 +16,6 @@ import {
   RISK_LABEL,
   RISK_TONE,
   blockLines,
-  categoryDistribution,
-  riskCounts,
 } from "../lib/analysis";
 import { analysisApi, analyzeSnapshot, reviewApi, toAppError } from "../lib/api";
 import { carouselKey, findingProgress, stableOrder } from "../lib/carousel";
@@ -185,75 +183,6 @@ export function AnalyzeButton({
   );
 }
 
-export function AnalysisSummary({ analysis, snapshot }: { analysis: Analysis; snapshot: Snapshot }) {
-  const coverage = analysis.coverage.totalLines
-    ? Math.round((analysis.coverage.coveredLines / analysis.coverage.totalLines) * 100)
-    : 100;
-  const risks = riskCounts(analysis);
-  return (
-    <div className="max-w-4xl space-y-6 p-6 text-sm">
-      <section>
-        <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Intencion declarada por el autor</h2>
-        <p className="whitespace-pre-wrap text-zinc-300">{snapshot.meta.body.trim() || "El PR no tiene descripcion."}</p>
-      </section>
-      <section>
-        <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Intenciones inferidas por el agente</h2>
-        <ul className="list-disc space-y-1 pl-5 text-zinc-300">
-          {analysis.blocks
-            .filter((b) => !b.unclassified)
-            .map((b) => (
-              <li key={b.id}>
-                <span className="font-medium">{b.title}:</span> {b.intent}
-              </li>
-            ))}
-        </ul>
-      </section>
-      <section className="grid gap-4 sm:grid-cols-3">
-        <div>
-          <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Cobertura</h2>
-          <p>
-            {coverage}% de {analysis.coverage.totalLines} lineas
-            {analysis.coverage.unclassifiedLines > 0 && (
-              <span className="block text-amber-300">{analysis.coverage.unclassifiedLines} lineas sin clasificar</span>
-            )}
-          </p>
-        </div>
-        <div>
-          <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Riesgo por bloque</h2>
-          <p>
-            Alto {risks.high} &middot; Medio {risks.medium} &middot; Bajo {risks.low} &middot; Desconocido{" "}
-            {risks.unknown}
-          </p>
-        </div>
-        <div>
-          <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Categorias</h2>
-          <ul>
-            {categoryDistribution(analysis).map((d) => (
-              <li key={d.category}>
-                {CATEGORY_LABEL[d.category]}: {d.lines} lineas ({d.blocks})
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-      {analysis.warnings.length > 0 && (
-        <section>
-          <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Avisos</h2>
-          <ul className="list-disc space-y-1 pl-5 text-amber-300">
-            {analysis.warnings.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <p className="text-xs text-zinc-500">
-        Analisis de {analysis.adapter} ({analysis.promptVersion}), {new Date(analysis.createdAt).toLocaleString()}.
-        La confianza del agente es cualitativa, no una probabilidad.
-      </p>
-    </div>
-  );
-}
-
 export function BlockView({
   analysis,
   block,
@@ -268,6 +197,9 @@ export function BlockView({
   onCommented,
   drafts,
   onNextBlock,
+  onPrevBlock,
+  onSummary,
+  index,
 }: {
   analysis: Analysis;
   block: Block;
@@ -284,8 +216,16 @@ export function BlockView({
   drafts: Draft[];
   /** Pasa al bloque siguiente; `null` en el ultimo. */
   onNextBlock: (() => void) | null;
+  /** Vuelve al bloque anterior; `null` en el primero. */
+  onPrevBlock: (() => void) | null;
+  /** Vuelve al resumen del PR. */
+  onSummary: () => void;
+  /** Posicion del bloque en el analisis, desde 0. */
+  index: number;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
+  const total = analysis.blocks.length;
+  const next = analysis.blocks[index + 1];
   const [states, setStates] = useState<Record<string, FindingState>>({});
   const [stateError, setStateError] = useState<string | null>(null);
   const hasPointers = block.findings.length > 0 || block.evidence.length > 0;
@@ -319,6 +259,34 @@ export function BlockView({
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-5 text-sm">
+      <nav aria-label="Navegacion entre bloques" className="flex items-center gap-2 text-xs text-zinc-400">
+        <button type="button" onClick={onSummary} className="rounded-md px-2 py-1 hover:bg-zinc-800 hover:text-zinc-200">
+          ← Resumen del PR
+        </button>
+        <span className="ml-auto tabular-nums">
+          Bloque {index + 1} de {total}
+        </span>
+        <div className="flex overflow-hidden rounded-md border border-zinc-700">
+          <button
+            type="button"
+            onClick={onPrevBlock ?? undefined}
+            disabled={!onPrevBlock}
+            title="Bloque anterior (K)"
+            className="px-2.5 py-1 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-30"
+          >
+            ← Anterior
+          </button>
+          <button
+            type="button"
+            onClick={onNextBlock ?? undefined}
+            disabled={!onNextBlock}
+            title="Bloque siguiente (J)"
+            className="border-l border-zinc-700 px-2.5 py-1 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-30"
+          >
+            Siguiente →
+          </button>
+        </div>
+      </nav>
       <header className="space-y-2">
         <div className="flex items-start gap-3">
           <h2 className="min-w-0 flex-1 text-lg font-semibold leading-snug">{block.title}</h2>
@@ -458,6 +426,41 @@ export function BlockView({
           </p>
         )}
       </section>
+
+      <footer className="flex items-center gap-3 border-t border-zinc-800 pt-4">
+        {onPrevBlock && (
+          <button
+            type="button"
+            onClick={onPrevBlock}
+            className="rounded-lg px-3 py-2 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+          >
+            ← Anterior
+          </button>
+        )}
+        {next && onNextBlock ? (
+          <button
+            type="button"
+            onClick={onNextBlock}
+            className="ml-auto flex min-w-0 max-w-md items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 py-2.5 text-left hover:border-zinc-700 hover:bg-zinc-900"
+          >
+            <span className="min-w-0">
+              <span className="block text-[11px] uppercase tracking-wide text-zinc-500">Siguiente bloque</span>
+              <span className="block truncate text-sm text-zinc-100">{next.title}</span>
+            </span>
+            <span className="text-zinc-400" aria-hidden="true">
+              →
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onSummary}
+            className="ml-auto rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:bg-zinc-800"
+          >
+            Era el ultimo bloque. Volver al resumen
+          </button>
+        )}
+      </footer>
     </div>
   );
 }

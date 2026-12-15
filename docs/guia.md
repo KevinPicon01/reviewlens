@@ -57,6 +57,27 @@ bloques con:
   causa y evidencia) se unifican, y si el agente dice haber ejecutado pruebas aparece un
   aviso: solo puede leer archivos.
 
+### Resumen del PR
+
+Antes del primer bloque, el **Resumen del PR** muestra:
+
+- título, autor, ramas, tamaño del cambio y los tickets enlazados en la descripción;
+- cuatro indicadores: bloques, hallazgos (y cuántos son graves), riesgo y cobertura;
+- **Lo que dice el autor:** la descripción separada en tarjetas por sección (el problema,
+  qué hace, cómo se prueba, riesgos), con listas, casillas y código. Las secciones de
+  plantilla sin contenido, como "No aplica", quedan en una línea al final;
+- **Lo que entiende el agente:** una tarjeta por bloque con su intención, categoría, riesgo,
+  alcance y hallazgos. Al pulsarla se abre ese bloque;
+- en qué categorías está el cambio, con barras por líneas.
+
+Dentro de un bloque, la barra superior indica **Bloque N de M** y tiene **Anterior** y
+**Siguiente** (también las teclas K y J). Al final del bloque aparece el título del
+siguiente para seguir sin volver a la lista.
+
+El selector **Unificado | Lado a lado** de la barra superior cambia cómo se muestra el
+código: en una columna con `-` y `+`, o con el antes a la izquierda y el después a la
+derecha (tecla S).
+
 ### Cómo se ve un bloque
 
 Al abrir un bloque ves, en este orden:

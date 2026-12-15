@@ -43,6 +43,15 @@ describe("inlineParts", () => {
     ]);
   });
 
+  it("reconoce enlaces y solo acepta http(s)", () => {
+    expect(inlineParts("ver [BENEFSEG-695](https://buk.atlassian.net/browse/BENEFSEG-695) ya")).toEqual([
+      { kind: "text", text: "ver " },
+      { kind: "link", text: "BENEFSEG-695", href: "https://buk.atlassian.net/browse/BENEFSEG-695" },
+      { kind: "text", text: " ya" },
+    ]);
+    expect(inlineParts("[x](javascript:alert(1))")).toEqual([{ kind: "text", text: "x" }]);
+  });
+
   it("deja asteriscos sueltos como texto", () => {
     expect(inlineParts("a * b")).toEqual([{ kind: "text", text: "a * b" }]);
   });

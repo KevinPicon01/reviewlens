@@ -7,7 +7,9 @@ export type ParsedComment = {
   sections: { label: string; text: string }[];
 };
 
-export type InlinePart = { kind: "text" | "bold" | "code"; text: string };
+export type InlinePart =
+  | { kind: "text" | "bold" | "code"; text: string }
+  | { kind: "link"; text: string; href: string };
 
 const TITLE = /^\*\*([^*]+)\*\*$/;
 const LABELED = /^\*\*([^*:]{1,40}):\*\*\s*([\s\S]*)$/;
@@ -37,13 +39,21 @@ export function parseComment(raw: string): ParsedComment {
 
 export function inlineParts(text: string): InlinePart[] {
   const parts: InlinePart[] = [];
-  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
+  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(([^()\s]+(?:\([^)\s]*\))?[^()\s]*)\)/g;
   let last = 0;
+  const push = (part: InlinePart) => {
+    const prev = parts[parts.length - 1];
+    if (part.kind === "text" && prev?.kind === "text") prev.text += part.text;
+    else parts.push(part);
+  };
   for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > last) parts.push({ kind: "text", text: text.slice(last, m.index) });
-    parts.push(m[1] !== undefined ? { kind: "bold", text: m[1] } : { kind: "code", text: m[2] });
+    if (m.index > last) push({ kind: "text", text: text.slice(last, m.index) });
+    if (m[1] !== undefined) push({ kind: "bold", text: m[1] });
+    else if (m[2] !== undefined) push({ kind: "code", text: m[2] });
+    else if (/^https?:\/\//.test(m[4])) push({ kind: "link", text: m[3], href: m[4] });
+    else push({ kind: "text", text: m[3] });
     last = m.index + m[0].length;
   }
-  if (last < text.length) parts.push({ kind: "text", text: text.slice(last) });
+  if (last < text.length) push({ kind: "text", text: text.slice(last) });
   return parts;
 }
