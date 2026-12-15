@@ -32,6 +32,7 @@ fn target() -> AgentInfo {
         logged_in: None,
         supported: false,
         login_command: "codex login".into(),
+        install_command: "npm install -g @openai/codex".into(),
         login_steps: String::new(),
     }
 }

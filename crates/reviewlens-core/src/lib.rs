@@ -31,7 +31,9 @@ pub use context::{CodeSymbol, CodeSymbolKind, SymbolContext};
 pub use delta::{Checkpoint, DeltaMode, ReviewDelta};
 pub use diff::{DiffLine, FileChange, FileStatus, Hunk, LineKind};
 pub use error::{AppError, ErrorCode};
-pub use health::{AgentInfo, AgentKind, GhAccount, HealthReport, RepoAccounts, ToolStatus};
+pub use health::{
+    AgentInfo, AgentKind, GhAccount, HealthReport, RepoAccounts, SetupAction, ToolStatus,
+};
 pub use inbox::{Inbox, InboxEntry, InboxItem, InboxScope, LocalReviewState};
 pub use pr::{PrRef, PullRequestMeta, Snapshot, SnapshotSummary};
 pub use review::{

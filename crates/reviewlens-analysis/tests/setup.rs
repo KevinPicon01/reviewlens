@@ -17,6 +17,7 @@ fn codex_broken() -> AgentInfo {
         logged_in: None,
         supported: false,
         login_command: "codex login".into(),
+        install_command: "npm install -g @openai/codex".into(),
         login_steps: "Completa el inicio de sesion en el navegador que se abre.".into(),
     }
 }

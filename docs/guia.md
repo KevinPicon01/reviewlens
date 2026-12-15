@@ -1,7 +1,9 @@
 # Guía de uso
 
-Recorrido de una revisión completa en ReviewLens. Para instalar y hacer el setup, ver el
-[README](../README.md).
+Recorrido de una revisión completa en ReviewLens. Para instalar la app, ver
+[instalacion.md](instalacion.md). Al abrirla por primera vez, una configuración guiada revisa
+git, GitHub CLI, tu cuenta de GitHub y tu agente, y abre la Terminal con el comando de cada
+paso. Se puede repetir desde **Configuración > Configuración guiada**.
 
 ## 1. Bandeja y apertura del PR
 

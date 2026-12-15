@@ -66,6 +66,8 @@ pub struct AgentInfo {
     pub supported: bool,
     /// Comando que se abre en la Terminal para iniciar sesion.
     pub login_command: String,
+    /// Comando que instala el agente.
+    pub install_command: String,
     /// Pasos para el usuario despues de abrir la Terminal.
     pub login_steps: String,
 }
@@ -87,4 +89,17 @@ pub struct GhAccount {
 pub struct RepoAccounts {
     pub accounts: Vec<GhAccount>,
     pub selected: Option<String>,
+}
+
+/// Paso de la configuracion guiada que se ejecuta en la Terminal. El comando sale del
+/// catalogo: la interfaz solo elige la accion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum SetupAction {
+    GhInstall,
+    GhLogin,
+    GitInstall,
+    AgentInstall { agent: AgentKind },
+    AgentLogin { agent: AgentKind },
 }

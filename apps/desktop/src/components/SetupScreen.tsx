@@ -12,6 +12,8 @@ import { api, toAppError } from "../lib/api";
 import { agentState, setupProblems, statusLine } from "../lib/health";
 import { AgentSetupHelp } from "./AgentSetupHelp";
 import { GearIcon, LinkIcon, LogoMark } from "./Icons";
+import { Onboarding } from "./Onboarding";
+import { loadCompleted, needsOnboarding, saveCompleted } from "../lib/onboarding";
 
 type Props = { onOpen: (snapshot: Snapshot) => void };
 
@@ -23,6 +25,8 @@ export function SetupScreen({ onOpen }: Props) {
   const [error, setError] = useState<AppError | null>(null);
   const [recent, setRecent] = useState<SnapshotSummary[]>([]);
   const [view, setView] = useState<"home" | "settings">("home");
+  const [completed, setCompleted] = useState(loadCompleted);
+  const [guided, setGuided] = useState(false);
 
   useEffect(() => {
     api
@@ -52,6 +56,23 @@ export function SetupScreen({ onOpen }: Props) {
   useEffect(check, []);
 
   const ghReady = Boolean(health?.gh.found && health.ghAccount);
+
+  const showGuide = guided || !completed || (health !== null && needsOnboarding(health, completed));
+  if (showGuide) {
+    return (
+      <Onboarding
+        health={health}
+        checking={checking}
+        onRecheck={check}
+        onDone={() => {
+          saveCompleted(true);
+          setCompleted(true);
+          setGuided(false);
+          setView("home");
+        }}
+      />
+    );
+  }
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -135,6 +156,20 @@ export function SetupScreen({ onOpen }: Props) {
         )}
 
         <Preferences />
+
+        <section className="flex items-center justify-between rounded-lg border border-zinc-800 p-4 text-sm">
+          <div>
+            <h2 className="font-medium text-zinc-300">Configuracion guiada</h2>
+            <p className="text-xs text-zinc-500">Recorre de nuevo los pasos para instalar y conectar herramientas.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGuided(true)}
+            className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-200 hover:bg-zinc-800"
+          >
+            Abrir guia
+          </button>
+        </section>
       </main>
     );
   }

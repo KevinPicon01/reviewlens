@@ -19,6 +19,7 @@ const claude: AgentInfo = {
   loggedIn: true,
   supported: true,
   loginCommand: "claude",
+  installCommand: "npm install -g @anthropic-ai/claude-code",
   loginSteps: "",
 };
 const codex: AgentInfo = { ...claude, kind: "codex", name: "Codex CLI", tool: tool("codex", { version: null }), supported: false };

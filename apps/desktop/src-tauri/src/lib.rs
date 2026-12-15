@@ -15,8 +15,8 @@ use reviewlens_core::StackInfo;
 use reviewlens_core::{
     AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
     ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
-    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, SetupTurn, Side,
-    Snapshot, SnapshotSummary, WorkspaceStatus,
+    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, SetupAction,
+    SetupTurn, Side, Snapshot, SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_core::{CodeSymbolKind, SymbolContext};
 use reviewlens_core::{FindingReview, FindingState};
@@ -67,18 +67,25 @@ async fn set_agent(app: State<'_, App>, kind: AgentKind) -> Result<(), AppError>
 /// ni guarda credenciales: la sesion queda en la herramienta del proveedor.
 #[tauri::command]
 async fn open_agent_login(kind: AgentKind) -> Result<(), AppError> {
-    let spec = catalog::spec(kind).ok_or_else(|| internal("Agente desconocido."))?;
+    open_in_terminal(SetupAction::AgentLogin { agent: kind }).await
+}
+
+/// Abre la Terminal con el comando fijo de un paso de la configuracion guiada.
+#[tauri::command]
+async fn open_setup_terminal(action: SetupAction) -> Result<(), AppError> {
+    open_in_terminal(action).await
+}
+
+async fn open_in_terminal(action: SetupAction) -> Result<(), AppError> {
+    let command = catalog::setup_command(action)
+        .ok_or_else(|| AppError::new(ErrorCode::InvalidInput, "Este paso no aplica."))?;
     if !cfg!(target_os = "macos") {
         return Err(AppError::new(
             ErrorCode::InvalidInput,
-            format!("Abre una terminal y ejecuta: {}", spec.login_command),
+            format!("Abre una terminal y ejecuta: {command}"),
         ));
     }
-    // El comando es una constante del catalogo (minusculas y espacios), no datos externos.
-    let script = format!(
-        "tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell",
-        spec.login_command
-    );
+    let script = catalog::terminal_script(&command);
     let out = exec::run(
         Path::new("/usr/bin/osascript"),
         &["-e", &script],
@@ -90,10 +97,7 @@ async fn open_agent_login(kind: AgentKind) -> Result<(), AppError> {
     } else {
         Err(AppError::new(
             ErrorCode::ExternalCommandFailed,
-            format!(
-                "No se pudo abrir la Terminal. Ejecuta manualmente: {}",
-                spec.login_command
-            ),
+            format!("No se pudo abrir la Terminal. Ejecuta manualmente: {command}"),
         ))
     }
 }
@@ -720,6 +724,7 @@ pub fn run() {
             mark_snapshot_reviewed,
             set_agent,
             open_agent_login,
+            open_setup_terminal,
             agent_setup_help,
             cancel_agent_setup_help,
             import_pr,

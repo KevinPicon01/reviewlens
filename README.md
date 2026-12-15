@@ -31,7 +31,19 @@ Estado y pendientes: [docs/roadmap.md](docs/roadmap.md). Guía de uso:
 
 ---
 
-## Instalación paso a paso (macOS)
+## Instalar desde el .dmg
+
+Si te compartieron `ReviewLens-<version>-mac-universal.dmg`, sigue
+[docs/instalacion.md](docs/instalacion.md): no necesitas compilar nada y la app te guía en la
+configuración al abrirla por primera vez.
+
+Para generar el .dmg universal (Apple Silicon e Intel) desde el código:
+
+```bash
+pnpm release:mac
+```
+
+## Compilar desde el código (macOS)
 
 ReviewLens se compila en tu equipo. No necesitas cuenta de Apple Developer y la app
 compilada localmente abre sin avisos de Gatekeeper.
