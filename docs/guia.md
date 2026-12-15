@@ -47,10 +47,14 @@ bloques con:
 Al abrir un bloque ves, en este orden:
 
 1. **Encabezado**: título, intención, riesgo, alcance y, plegado, por qué se asignaron.
-2. **Hallazgos por verificar**, del más grave al menos grave. Cada uno muestra las líneas que
+2. **Hallazgos por verificar**, del más grave al menos grave. Cada uno tiene el problema en
+   una frase, su confianza y severidad, la explicación con un escenario concreto, el impacto
+   y una **sugerencia** de qué cambiar y qué test agregar. **Copiar prompt para agente** copia
+   instrucciones con la ubicación, el código, el problema y la solución, para pasárselas a otro
+   agente. Cada hallazgo muestra las líneas que
    cita con su nota y con el rango resaltado en amarillo, más unas líneas de contexto. Si
    las líneas no cambian en el PR, se leen del commit. **Comentar en estas líneas** crea un
-   borrador anclado a ese rango, con el hallazgo como texto inicial para que lo edites; los
+   borrador anclado a ese rango, con el problema, el impacto y la sugerencia como texto inicial para que lo edites; los
    borradores que ya tengas ahí aparecen junto al código. Los hallazgos descartados quedan
    al final y plegados.
 3. **Preguntas para el autor**: **Preguntar al autor** crea un borrador con la pregunta,
