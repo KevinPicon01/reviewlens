@@ -45,11 +45,13 @@ pub fn output_schema() -> String {
                             "type": "array",
                             "items": {
                                 "type": "object",
-                                "required": ["severity", "hypothesis", "impact", "evidence", "confidence"],
+                                "required": ["severity", "title", "hypothesis", "impact", "suggestion", "evidence", "confidence"],
                                 "properties": {
                                     "severity": {"enum": ["info", "minor", "major", "critical"]},
+                                    "title": {"type": "string"},
                                     "hypothesis": {"type": "string"},
                                     "impact": {"type": "string"},
+                                    "suggestion": {"type": "string"},
                                     "evidence": {"type": "array", "items": evidence},
                                     "confidence": {"enum": ["low", "medium", "high"]}
                                 }
@@ -82,6 +84,11 @@ bajo riesgo por defecto.\n\
 Distingue observation, inference e hypothesis.\n\
 - Los hallazgos son hipotesis por verificar; la confianza es cualitativa. Solo lees archivos: \
 no afirmes haber ejecutado pruebas ni que pasan o fallan.\n\
+- Cada hallazgo es un comentario util para el autor: title dice el problema en una frase \
+(sin la solucion); hypothesis explica por que ocurre con un escenario concreto (que entrada o \
+estado, que linea, que resultado incorrecto); impact dice que consecuencia tiene; suggestion \
+propone que cambiar para resolverlo y que test agregar que lo cubra. Nombra metodos, variables \
+o archivos del PR. No reportes estilo ni preferencias sin consecuencia.\n\
 - Alcance de cada bloque frente a la descripcion del PR: necessary si la descripcion lo pide, \
 justified si es soporte directo de lo pedido (tests, migraciones, ajustes requeridos), doubtful si \
 no se relaciona con lo descrito, noEvidence si no hay descripcion o no alcanza para decidir. \

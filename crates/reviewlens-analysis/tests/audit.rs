@@ -192,3 +192,62 @@ fn caso6_claims_of_running_tests_are_flagged() {
         "{warnings:?}"
     );
 }
+
+/// Caso 7: el esquema y el prompt piden titulo y sugerencia.
+#[test]
+fn caso7_schema_and_prompt_ask_for_title_and_suggestion() {
+    let schema: Value = serde_json::from_str(&reviewlens_analysis::output_schema()).unwrap();
+    let finding = &schema["properties"]["blocks"]["items"]["properties"]["findings"]["items"];
+    let required: Vec<&str> = finding["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    for field in ["title", "suggestion", "hypothesis", "impact"] {
+        assert!(required.contains(&field), "{field} en {required:?}");
+        assert_eq!(finding["properties"][field]["type"], "string");
+    }
+    let s = snapshot("x");
+    let frags = inventory(&s);
+    let refs: Vec<&reviewlens_core::Fragment> = frags.iter().collect();
+    let prompt = reviewlens_analysis::build_prompt(&s, &refs);
+    for needle in ["title", "suggestion", "escenario"] {
+        assert!(prompt.contains(needle), "prompt sin {needle}");
+    }
+    assert_eq!(reviewlens_analysis::PROMPT_VERSION, "analysis-v3");
+}
+
+/// Caso 8: titulo y sugerencia se conservan y una salida antigua sigue valiendo.
+#[test]
+fn caso8_title_and_suggestion_are_kept_and_optional() {
+    let mut f = finding("Explicacion", "major", 2);
+    f["title"] = json!("Titulo corto");
+    f["suggestion"] = json!("x".repeat(5000));
+    let (blocks, _) = run(
+        "x",
+        vec![block("f0h0", None, vec![f, finding("Vieja", "info", 2)])],
+    );
+    let kept = &blocks[0].findings[0];
+    assert_eq!(kept.title, "Titulo corto");
+    assert!(
+        kept.suggestion.chars().count() <= 2001,
+        "{}",
+        kept.suggestion.len()
+    );
+    assert!(!kept.suggestion.is_empty());
+    let old = &blocks[0].findings[1];
+    assert_eq!((old.title.as_str(), old.suggestion.as_str()), ("", ""));
+}
+
+/// Caso 9: afirmar ejecucion en la sugerencia tambien se marca.
+#[test]
+fn caso9_claims_in_suggestion_are_flagged() {
+    let mut f = finding("Algo falla", "major", 2);
+    f["suggestion"] = json!("Corri los tests y fallan, agrega un guard");
+    let (_, warnings) = run("x", vec![block("f0h0", None, vec![f])]);
+    assert!(
+        warnings.iter().any(|w| w.contains("solo lee")),
+        "{warnings:?}"
+    );
+}

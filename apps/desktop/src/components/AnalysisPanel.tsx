@@ -20,7 +20,8 @@ import {
   riskCounts,
 } from "../lib/analysis";
 import { analysisApi, analyzeSnapshot, reviewApi, toAppError } from "../lib/api";
-import { sortFindings } from "../lib/excerpt";
+import { evidenceExcerpt, sortFindings } from "../lib/excerpt";
+import { agentPrompt, findingComment, findingTitle } from "../lib/findingText";
 import { CodeExcerpt } from "./CodeExcerpt";
 import { type DiffMode, DiffView } from "./DiffView";
 
@@ -361,6 +362,7 @@ export function BlockView({
               finding={f}
               state={states[f.id] ?? "hypothesis"}
               onState={(s) => setFinding(f.id, s)}
+              category={CATEGORY_LABEL[block.category]}
               {...excerptProps}
             />
           ))}
@@ -463,11 +465,13 @@ function FindingCard({
   finding,
   state,
   onState,
+  category,
   ...excerptProps
 }: {
   finding: Finding;
   state: FindingState;
   onState: (s: FindingState) => void;
+  category: string;
   snapshotId: string;
   files: Snapshot["files"];
   drafts: Draft[];
@@ -476,22 +480,47 @@ function FindingCard({
 }) {
   const discarded = state === "discarded";
   const [open, setOpen] = useState(!discarded);
+  const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => setOpen(!discarded), [discarded]);
   const tone = SEVERITY_TONE[finding.severity];
+  const hasTitle = finding.title.trim().length > 0;
+
+  const copyPrompt = async () => {
+    const first = finding.evidence[0] ?? null;
+    const code = first
+      ? evidenceExcerpt(excerptProps.files, first)
+          .lines.filter((l) => l.highlighted)
+          .map((l) => l.line.content)
+      : [];
+    try {
+      await navigator.clipboard.writeText(agentPrompt(finding, first, code));
+      setCopied("Prompt copiado");
+    } catch {
+      setCopied("No se pudo copiar");
+    }
+    setTimeout(() => setCopied(null), 2000);
+  };
+
   return (
     <article className={`rounded-lg border border-zinc-800 border-l-4 ${tone.split(" ")[0]} ${discarded ? "opacity-60" : ""}`}>
       <header className="flex items-start gap-3 px-4 pt-3">
         <span className={`mt-0.5 shrink-0 rounded px-1.5 text-[11px] font-medium ${tone.split(" ").slice(1).join(" ")}`}>
           {SEVERITY[finding.severity]}
         </span>
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          className="min-w-0 flex-1 text-left font-medium leading-snug text-zinc-100"
-        >
-          {finding.hypothesis}
-        </button>
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="text-left font-semibold leading-snug text-zinc-100"
+          >
+            {findingTitle(finding)}
+          </button>
+          <p className="mt-0.5 text-[11px] text-zinc-500">
+            Confianza {CONFIDENCE[finding.confidence]} &middot; Severidad {SEVERITY[finding.severity].toLowerCase()}{" "}
+            &middot; {category}
+          </p>
+        </div>
         {finding.id && (
           <select
             aria-label="Estado del hallazgo"
@@ -508,18 +537,40 @@ function FindingCard({
         )}
       </header>
       {open && (
-        <div className="space-y-3 px-4 pb-4 pt-2">
-          <p className="text-xs text-zinc-400">
-            <span className="text-zinc-500">Impacto:</span> {finding.impact}
-            <span className="ml-2 text-zinc-600">Confianza {CONFIDENCE[finding.confidence]}</span>
-          </p>
+        <div className="space-y-3 px-4 pb-4 pt-3">
+          <dl className="space-y-2 text-[13px] leading-relaxed">
+            {hasTitle && (
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Problema</dt>
+                <dd className="text-zinc-200">{finding.hypothesis}</dd>
+              </div>
+            )}
+            {finding.impact.trim() && (
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Impacto</dt>
+                <dd className="text-zinc-300">{finding.impact}</dd>
+              </div>
+            )}
+            {finding.suggestion.trim() && (
+              <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2">
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-emerald-400">Sugerencia</dt>
+                <dd className="text-zinc-200">{finding.suggestion}</dd>
+              </div>
+            )}
+          </dl>
           {finding.evidence.length > 0 ? (
             finding.evidence.map((e, i) => (
-              <CodeExcerpt key={i} evidence={e} suggestion={finding.hypothesis} {...excerptProps} />
+              <CodeExcerpt key={i} evidence={e} suggestion={findingComment(finding)} {...excerptProps} />
             ))
           ) : (
             <p className="text-xs text-zinc-500">El agente no cito lineas para este hallazgo.</p>
           )}
+          <div className="flex items-center gap-3 text-xs">
+            <button type="button" onClick={copyPrompt} className="text-zinc-400 hover:text-zinc-200" title="Instrucciones para que otro agente verifique y corrija el hallazgo">
+              Copiar prompt para agente
+            </button>
+            {copied && <span className="text-zinc-500">{copied}</span>}
+          </div>
         </div>
       )}
     </article>

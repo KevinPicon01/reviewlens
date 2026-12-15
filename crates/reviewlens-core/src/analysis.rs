@@ -106,8 +106,15 @@ pub struct Finding {
     #[serde(default)]
     pub id: String,
     pub severity: Severity,
+    /// El problema en una frase. Vacio en analisis anteriores a analysis-v3.
+    #[serde(default)]
+    pub title: String,
+    /// Explicacion del problema con un escenario concreto.
     pub hypothesis: String,
     pub impact: String,
+    /// Que cambiar para resolverlo y que test agregar. Vacio en analisis anteriores.
+    #[serde(default)]
+    pub suggestion: String,
     #[serde(default)]
     pub evidence: Vec<Evidence>,
     pub confidence: Confidence,

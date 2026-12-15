@@ -21,7 +21,7 @@ pub use prompt::{build_prompt, output_schema};
 pub use rules::apply_rules;
 
 /// Cambia cuando cambia el prompt o el esquema; se guarda con cada analisis.
-pub const PROMPT_VERSION: &str = "analysis-v2";
+pub const PROMPT_VERSION: &str = "analysis-v3";
 pub const UNCLASSIFIED_TITLE: &str = "Sin clasificar";
 
 #[derive(Debug, Clone, Copy)]
@@ -227,6 +227,8 @@ pub fn validate(
                 .map(|f| Finding {
                     id: finding_id(&f),
                     verification: "unverified".into(),
+                    title: clip(&f.title),
+                    suggestion: clip(&f.suggestion),
                     ..f
                 })
                 .collect(),
@@ -336,9 +338,14 @@ fn claims_execution(f: &Finding) -> bool {
         "i ran the",
         "tests pass",
     ];
-    let texts = std::iter::once(f.hypothesis.as_str())
-        .chain(std::iter::once(f.impact.as_str()))
-        .chain(f.evidence.iter().map(|e| e.note.as_str()));
+    let texts = [
+        f.title.as_str(),
+        f.hypothesis.as_str(),
+        f.impact.as_str(),
+        f.suggestion.as_str(),
+    ]
+    .into_iter()
+    .chain(f.evidence.iter().map(|e| e.note.as_str()));
     texts
         .map(|t| normalize(&strip_accents(t)))
         .any(|t| CLAIMS.iter().any(|c| t.contains(c)))

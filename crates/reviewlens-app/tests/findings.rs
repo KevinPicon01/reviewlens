@@ -58,8 +58,10 @@ fn analysis(id: &str, finding_ids: &[&str]) -> Analysis {
                 .map(|fid| Finding {
                     id: fid.to_string(),
                     severity: Severity::Minor,
+                    title: String::new(),
                     hypothesis: "h".into(),
                     impact: "i".into(),
+                    suggestion: String::new(),
                     evidence: vec![],
                     confidence: Confidence::Low,
                     verification: "unverified".into(),
