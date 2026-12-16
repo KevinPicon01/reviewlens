@@ -31,27 +31,39 @@ Estado y pendientes: [docs/roadmap.md](docs/roadmap.md). Guía de uso:
 
 ---
 
-## Instalar desde el .dmg
+## Instalación
 
-Si te compartieron `ReviewLens-<version>-mac-universal.dmg`, sigue
-[docs/instalacion.md](docs/instalacion.md): no necesitas compilar nada y la app te guía en la
-configuración al abrirla por primera vez.
+| Tu equipo | Cómo instalar |
+| --- | --- |
+| Mac (Apple Silicon o Intel) | [Compilar desde el código](#compilar-desde-el-código-macos), unos 15 minutos la primera vez. La app compilada en tu equipo abre sin avisos de macOS. |
+| Mac, con un `.dmg` que te compartieron | [docs/instalacion.md](docs/instalacion.md): no compilas nada, pero macOS pide habilitarla una vez. |
+| Linux (Ubuntu, Debian, Mint; Fedora y Arch sin probar) | [docs/instalacion-linux.md](docs/instalacion-linux.md): compilar desde el código o instalar un `.deb`. |
+| Windows | Todavía no hay soporte. |
 
-En Linux, sigue [docs/instalacion-linux.md](docs/instalacion-linux.md) (.deb o AppImage). La
-compilación y los tests pasan en Ubuntu 22.04 (arm64 y x86_64); falta probar la app abierta y el
-sandbox de Codex en un equipo Linux real.
+En todos los casos necesitas:
 
-Para generar el .dmg universal (Apple Silicon e Intel) desde el código:
+- una cuenta de GitHub con acceso a los PRs que quieres revisar;
+- un agente de IA con su suscripción: **Claude Code** (Anthropic) o **Codex** (OpenAI).
+
+Al abrir ReviewLens por primera vez, una guía revisa git, GitHub CLI, tu cuenta y tu agente.
+Cada paso tiene un botón que abre la terminal con el comando exacto.
+
+### Generar instaladores para compartir
 
 ```bash
 pnpm release:mac
 ```
 
-Para generar el .deb y la AppImage de Linux (necesita Docker):
+Deja en `dist/` el `.dmg` universal (Apple Silicon e Intel), sin firmar.
 
 ```bash
 pnpm release:linux
 ```
+
+Necesita Docker. Corre los tests en Ubuntu 22.04 y deja en `dist/` el `.deb` (y la AppImage
+si el equipo es Linux de la misma arquitectura).
+
+---
 
 ## Compilar desde el código (macOS)
 
@@ -98,16 +110,26 @@ Elige GitHub.com, HTTPS y el inicio de sesión por navegador. ReviewLens usa la 
 
 ### 5. Un agente de IA
 
-Hoy el agente soportado es **Claude Code**:
+La guía de la app lo instala por ti; si prefieres hacerlo antes, elige uno.
+
+**Claude Code:**
 
 ```bash
 npm install -g @anthropic-ai/claude-code
 ```
 
-Inicia sesión una vez: ejecuta `claude` en una terminal y sigue las instrucciones (o usa
-`/login` dentro de Claude Code).
+Inicia sesión una vez: ejecuta `claude` en una terminal y sigue las instrucciones.
 
-También puedes usar **Codex CLI** (`npm install -g @openai/codex`, luego `codex login`).
+**Codex CLI:**
+
+```bash
+npm install -g @openai/codex
+```
+
+```bash
+codex login --device-auth
+```
+
 Elige el agente en **Configuración**. Codex corre con un perfil de permisos propio: solo
 lee la carpeta del PR, sin escritura, sin red y sin tu configuración personal. GitHub
 Copilot CLI aparece en el Setup, pero su adaptador todavía está en desarrollo.
@@ -129,6 +151,9 @@ La primera compilación tarda varios minutos. El resultado queda en
 cp -R target/release/bundle/macos/ReviewLens.app /Applications/
 ```
 
+Para actualizar más adelante: `git pull && pnpm install && pnpm build` y vuelve a copiar la
+app.
+
 Si en vez de compilarla recibes la `.app` ya hecha (por ejemplo, en un zip), macOS la
 bloquea por no estar notarizada. Habilítala una vez con
 `xattr -dr com.apple.quarantine /Applications/ReviewLens.app` o desde Ajustes del Sistema,
@@ -138,18 +163,20 @@ Privacidad y seguridad, "Abrir de todos modos".
 
 ## Setup (primer uso)
 
-Al abrir ReviewLens aparece la pantalla de Setup. Revísala de arriba abajo:
+Al abrir ReviewLens por primera vez aparece una guía de cuatro pasos. Los que ya están
+listos se marcan solos:
 
-1. **Git y GitHub CLI**: deben aparecer como encontrados, junto a tu cuenta de `gh`. Si
-   `gh` no tiene sesión, ejecuta `gh auth login` y vuelve a verificar.
-2. **Agente**: elige el agente que usarás. Cada opción indica si está instalado y si tiene
-   sesión.
-   - Si falta la sesión, pulsa **Iniciar sesion en la Terminal**: se abre la Terminal con
-     el comando oficial del agente (por ejemplo, `claude`). Completa el login ahí.
-   - Vuelve a la app y pulsa **Ya inicie sesion** para verificar de nuevo.
-   - La elección queda guardada y puedes cambiarla después desde el Setup.
-3. **Abrir un PR**: elige uno de la **Bandeja** o pega la URL de un pull request
-   (`https://github.com/owner/repo/pull/123`).
+1. **Git.**
+2. **GitHub CLI** (`gh`).
+3. **Cuenta de GitHub:** abre `gh auth login` en el navegador. Si tu organización usa SSO,
+   autoriza también el acceso a ella.
+4. **Agente:** elige Claude Code o Codex, instálalo e inicia sesión.
+
+Cada paso muestra el comando exacto y tiene un botón que lo abre en la terminal. Al volver a
+la app, el paso se verifica de nuevo. Puedes omitir la guía y reabrirla desde
+**Configuración**.
+
+Después, elige un PR de la **Bandeja** o pega su URL (`https://github.com/owner/repo/pull/123`).
 
 ### Vincular el repositorio local (recomendado)
 
@@ -190,8 +217,9 @@ publicará.
 | "No se pudo confirmar la publicacion" | GitHub no respondió a tiempo. Revisa el PR en GitHub; si publicas el mismo contenido, la app verifica primero si ya llegó. |
 | La compilación falla por falta de espacio | Libera espacio y ejecuta `cargo clean`. |
 
-Los datos locales viven en `~/Library/Application Support/dev.reviewlens.desktop/` (base
-SQLite y copias temporales para el agente). Borrar esa carpeta reinicia la app.
+Los datos locales viven en `~/Library/Application Support/dev.reviewlens.desktop/` en macOS y
+en `~/.local/share/dev.reviewlens.desktop/` en Linux (base SQLite y copias temporales para el
+agente). Borrar esa carpeta reinicia la app.
 
 ---
 
