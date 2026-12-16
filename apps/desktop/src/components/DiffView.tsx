@@ -21,7 +21,11 @@ type Props = {
   selection?: Selection | null;
   /** Clic en un numero de linea; `extend` con Shift. */
   onSelectLine?: (path: string, side: Side, line: number, extend: boolean) => void;
+  /** Rangos citados por el analisis, que se resaltan. */
+  marks?: { path: string; side: Side; startLine: number; endLine: number }[];
 };
+
+const MARK = "bg-amber-400/10 shadow-[inset_3px_0_0_0_rgb(251_191_36)]";
 
 type LineHandler = (side: Side, line: number, extend: boolean) => void;
 
@@ -46,6 +50,7 @@ export function DiffView({
   contextAvailable,
   selection,
   onSelectLine,
+  marks = [],
 }: Props) {
   const pathFor = (side: Side) => (side === "LEFT" ? file.oldPath : file.newPath);
   const onLine: LineHandler | undefined = onSelectLine
@@ -61,6 +66,15 @@ export function DiffView({
     selection.path === pathFor(side) &&
     line >= selection.startLine &&
     line <= selection.endLine;
+  const isMarked = (side: Side, line: number | null) =>
+    line !== null &&
+    marks.some(
+      (m) =>
+        m.side === side &&
+        m.path === pathFor(side) &&
+        line >= Math.min(m.startLine, m.endLine) &&
+        line <= Math.max(m.startLine, m.endLine),
+    );
   const renamed = file.oldPath && file.newPath && file.oldPath !== file.newPath;
   const [expanded, setExpanded] = useState<Record<number, Expansion>>({});
   const [loading, setLoading] = useState<number | null>(null);
@@ -198,6 +212,7 @@ export function DiffView({
                         side="LEFT"
                         onLine={onLine}
                         selected={isSelected("LEFT", row.left?.oldLine ?? null)}
+                        marked={isMarked("LEFT", row.left?.oldLine ?? null)}
                       />
                       <SideCells
                         line={row.right}
@@ -206,6 +221,7 @@ export function DiffView({
                         side="RIGHT"
                         onLine={onLine}
                         selected={isSelected("RIGHT", row.right?.newLine ?? null)}
+                        marked={isMarked("RIGHT", row.right?.newLine ?? null)}
                       />
                     </tr>
                   ))
@@ -213,7 +229,9 @@ export function DiffView({
                     <tr
                       key={line.id}
                       id={line.id}
-                      className={`${ROW_TONE[line.kind]} ${
+                      className={`${
+                        isMarked("LEFT", line.oldLine) || isMarked("RIGHT", line.newLine) ? MARK : ROW_TONE[line.kind]
+                      } ${
                         isSelected("LEFT", line.oldLine) || isSelected("RIGHT", line.newLine) ? "ring-1 ring-inset ring-sky-500" : ""
                       }`}
                     >
@@ -269,6 +287,7 @@ function SideCells({
   side,
   onLine,
   selected,
+  marked,
 }: {
   line: DiffLine | null;
   number: number | null;
@@ -276,6 +295,7 @@ function SideCells({
   side: Side;
   onLine?: LineHandler;
   selected: boolean;
+  marked: boolean;
 }) {
   if (!line) {
     return (
@@ -290,7 +310,7 @@ function SideCells({
       <NumberCell value={number} tone={ROW_TONE[line.kind]} side={side} onLine={onLine} />
       <td
         id={withId ? line.id : undefined}
-        className={`whitespace-pre-wrap break-all px-2 ${ROW_TONE[line.kind]} ${selected ? "ring-1 ring-inset ring-sky-500" : ""}`}
+        className={`whitespace-pre-wrap break-all px-2 ${marked ? MARK : ROW_TONE[line.kind]} ${selected ? "ring-1 ring-inset ring-sky-500" : ""}`}
       >
         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
         <LineContent line={line} />

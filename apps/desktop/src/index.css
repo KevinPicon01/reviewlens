@@ -18,3 +18,53 @@ body {
 :focus-visible {
   @apply outline-2 outline-offset-2 outline-sky-400;
 }
+
+/* Texto con mas contraste y ritmo de lectura. */
+body {
+  font-feature-settings: "cv11", "ss01";
+  letter-spacing: -0.005em;
+}
+
+/* Coloreado de sintaxis (paleta tipo GitHub oscuro). */
+.code {
+  color: #e6edf3;
+}
+.code .hljs-keyword,
+.code .hljs-meta .hljs-keyword,
+.code .hljs-built_in,
+.code .hljs-type {
+  color: #ff7b72;
+}
+.code .hljs-title,
+.code .hljs-title.function_,
+.code .hljs-title.class_ {
+  color: #d2a8ff;
+}
+.code .hljs-string,
+.code .hljs-regexp,
+.code .hljs-meta .hljs-string {
+  color: #a5d6ff;
+}
+.code .hljs-number,
+.code .hljs-literal,
+.code .hljs-symbol,
+.code .hljs-variable.constant_,
+.code .hljs-attr,
+.code .hljs-attribute {
+  color: #79c0ff;
+}
+.code .hljs-comment,
+.code .hljs-quote {
+  color: #8b949e;
+  font-style: italic;
+}
+.code .hljs-variable,
+.code .hljs-template-variable,
+.code .hljs-params {
+  color: #ffa657;
+}
+.code .hljs-section,
+.code .hljs-name,
+.code .hljs-selector-tag {
+  color: #7ee787;
+}

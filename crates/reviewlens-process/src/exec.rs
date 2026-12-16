@@ -110,6 +110,17 @@ pub async fn run_input(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    // Una ruta que no existe se informa antes de lanzar: con algunos emuladores (Docker con
+    // otra arquitectura) el spawn no falla y el proceso termina con codigo 127.
+    if program.parent().is_some_and(|p| !p.as_os_str().is_empty()) && !program.exists() {
+        return Err(AppError::new(
+            ErrorCode::ToolNotFound,
+            format!(
+                "No se pudo ejecutar {name}: no existe {}",
+                program.display()
+            ),
+        ));
+    }
     let mut child = command.spawn().map_err(|e| {
         let code = if e.kind() == std::io::ErrorKind::NotFound {
             ErrorCode::ToolNotFound

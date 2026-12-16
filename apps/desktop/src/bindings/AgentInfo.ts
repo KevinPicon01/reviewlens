@@ -16,6 +16,10 @@ supported: boolean,
  */
 loginCommand: string, 
 /**
+ * Comando que instala el agente.
+ */
+installCommand: string, 
+/**
  * Pasos para el usuario despues de abrir la Terminal.
  */
 loginSteps: string, };

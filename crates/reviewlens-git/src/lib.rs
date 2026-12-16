@@ -180,6 +180,47 @@ impl GitRepo {
             .collect())
     }
 
+    /// Numeros de PR con refs propias en `refs/reviewlens/pr/`.
+    pub async fn own_pr_numbers(&self) -> Result<Vec<u32>, AppError> {
+        let out = self
+            .ok(
+                &["for-each-ref", "--format=%(refname)", "refs/reviewlens/pr/"],
+                Limits::default(),
+            )
+            .await?;
+        let mut numbers: Vec<u32> = out
+            .stdout_text()
+            .lines()
+            .filter_map(|r| r.strip_prefix("refs/reviewlens/pr/"))
+            .filter_map(|rest| rest.split('/').next()?.parse().ok())
+            .collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        Ok(numbers)
+    }
+
+    /// Borra todas las refs propias de un PR. Solo toca `refs/reviewlens/pr/<n>/`; los
+    /// objetos quedan para el gc normal de Git.
+    pub async fn delete_pr_refs(&self, number: u32) -> Result<usize, AppError> {
+        let prefix = format!("refs/reviewlens/pr/{number}/");
+        let out = self
+            .ok(
+                &["for-each-ref", "--format=%(refname)", &prefix],
+                Limits::default(),
+            )
+            .await?;
+        let refs: Vec<String> = out
+            .stdout_text()
+            .lines()
+            .filter(|r| r.starts_with(&prefix))
+            .map(str::to_string)
+            .collect();
+        for r in &refs {
+            self.ok(&["update-ref", "-d", r], Limits::default()).await?;
+        }
+        Ok(refs.len())
+    }
+
     /// `true` si `ancestor` es ancestro de (o igual a) `descendant`.
     pub async fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, AppError> {
         validate_sha(ancestor)?;

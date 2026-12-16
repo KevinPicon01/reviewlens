@@ -70,6 +70,8 @@ fn draft(
         version: 1,
         created_at: String::new(),
         updated_at: String::new(),
+        remote_url: None,
+        carried_from: None,
     }
 }
 
@@ -247,4 +249,24 @@ fn hash_is_stable_and_content_sensitive() {
     assert_ne!(h1, h3);
     assert_ne!(h1, h4);
     assert_eq!(h1.len(), 64);
+}
+
+// E5 borradores, apoyo de los casos 5 y 8.
+#[test]
+fn anchor_text_reads_the_anchored_side() {
+    let s = snapshot();
+    for (side, line) in [(Side::Right, 1), (Side::Left, 1)] {
+        let text = reviewlens_review::anchor_text(
+            &s,
+            &s.files[0].new_path.clone().unwrap(),
+            side,
+            line,
+            None,
+        );
+        assert_eq!(text.map(|t| t.len()), Some(1), "{side:?}:{line}");
+    }
+    assert_eq!(
+        reviewlens_review::anchor_text(&s, "nope.rs", Side::Right, 1, None),
+        None
+    );
 }

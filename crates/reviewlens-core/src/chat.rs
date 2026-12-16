@@ -103,3 +103,12 @@ pub enum ChatEvent {
         message: Option<ChatMessage>,
     },
 }
+
+/// Turno de la conversacion de ayuda para configurar un agente. No se guarda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SetupTurn {
+    pub role: Role,
+    pub content: String,
+}

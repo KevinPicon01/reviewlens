@@ -15,7 +15,8 @@ fn catalog_lists_known_agents_and_only_verified_ones_are_supported() {
         vec![AgentKind::ClaudeCode, AgentKind::Codex, AgentKind::Copilot]
     );
     assert!(spec(AgentKind::ClaudeCode).unwrap().supported);
-    assert!(!spec(AgentKind::Codex).unwrap().supported);
+    assert!(spec(AgentKind::Codex).unwrap().supported);
+    assert!(!spec(AgentKind::Copilot).unwrap().supported);
     assert!(!spec(AgentKind::Copilot).unwrap().supported);
 }
 

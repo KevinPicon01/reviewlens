@@ -120,3 +120,64 @@ pub fn build_payload(
     let hash = reviewlens_diff::diff_hash(json.as_bytes());
     Ok(Payload { json, hash, body })
 }
+
+/// Payload de `POST /repos/{o}/{r}/pulls/{n}/comments` para un comentario individual.
+pub fn build_comment_payload(snapshot: &Snapshot, draft: &Draft) -> Result<Payload, String> {
+    let text = draft.body.trim();
+    if text.is_empty() {
+        return Err("El borrador esta vacio.".into());
+    }
+    if text.chars().count() > MAX_COMMENT_CHARS {
+        return Err("El borrador supera el largo maximo de GitHub.".into());
+    }
+    let (Some(path), Some(line)) = (&draft.path, draft.line) else {
+        return Err("Solo los comentarios anclados a una linea se publican por separado.".into());
+    };
+    validate_anchor(snapshot, path, draft.side, line, draft.start_line)?;
+    let mut c = Map::new();
+    c.insert("body".into(), json!(text));
+    c.insert("commit_id".into(), json!(snapshot.meta.head_sha));
+    c.insert("path".into(), json!(path));
+    c.insert("line".into(), json!(line));
+    c.insert("side".into(), json!(side_str(draft.side)));
+    if let Some(start) = draft.start_line {
+        c.insert("start_line".into(), json!(start));
+        c.insert("start_side".into(), json!(side_str(draft.side)));
+    }
+    let json = serde_json::to_string(&Value::Object(c)).map_err(|e| e.to_string())?;
+    let hash = reviewlens_diff::diff_hash(json.as_bytes());
+    Ok(Payload {
+        json,
+        hash,
+        body: text.to_string(),
+    })
+}
+
+/// Contenido de las lineas ancladas en `side`, si el anclaje es valido en el diff.
+pub fn anchor_text(
+    snapshot: &Snapshot,
+    path: &str,
+    side: Side,
+    line: u32,
+    start_line: Option<u32>,
+) -> Option<Vec<String>> {
+    validate_anchor(snapshot, path, side, line, start_line).ok()?;
+    let file = snapshot.files.iter().find(|f| match side {
+        Side::Right => f.new_path.as_deref() == Some(path),
+        Side::Left => f.old_path.as_deref() == Some(path),
+    })?;
+    let from = start_line.unwrap_or(line);
+    Some(
+        file.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter_map(|l| match side {
+                Side::Right if l.kind != LineKind::Delete => l.new_line.map(|n| (n, l)),
+                Side::Left if l.kind != LineKind::Add => l.old_line.map(|n| (n, l)),
+                _ => None,
+            })
+            .filter(|(n, _)| (from..=line).contains(n))
+            .map(|(_, l)| l.content.clone())
+            .collect(),
+    )
+}

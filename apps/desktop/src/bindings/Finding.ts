@@ -3,7 +3,23 @@ import type { Confidence } from "./Confidence";
 import type { Evidence } from "./Evidence";
 import type { Severity } from "./Severity";
 
-export type Finding = { severity: Severity, hypothesis: string, impact: string, evidence: Array<Evidence>, confidence: Confidence, 
+export type Finding = { 
+/**
+ * Estable para la misma causa y evidencia; permite guardar su estado humano.
+ */
+id: string, severity: Severity, 
+/**
+ * El problema en una frase. Vacio en analisis anteriores a analysis-v3.
+ */
+title: string, 
+/**
+ * Explicacion del problema con un escenario concreto.
+ */
+hypothesis: string, impact: string, 
+/**
+ * Que cambiar para resolverlo y que test agregar. Vacio en analisis anteriores.
+ */
+suggestion: string, evidence: Array<Evidence>, confidence: Confidence, 
 /**
  * Siempre "unverified" hasta que el humano lo confirme.
  */

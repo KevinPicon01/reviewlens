@@ -1,6 +1,7 @@
+import { blockToMarkAfterComment } from "../lib/autoReview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
 import type { Draft } from "../bindings/Draft";
 import type { AppError } from "../bindings/AppError";
@@ -13,13 +14,25 @@ import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
 import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
-import { AnalysisSummary, AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { PrSummary } from "./PrSummary";
+import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
+import { ThreadsPanel } from "./ThreadsPanel";
+import { StackBadge } from "./StackBadge";
+import { type CodeTarget, CodeViewer } from "./CodeViewer";
+import { loadState, saveState } from "../lib/workspaceState";
 import { DeltaPanel } from "./DeltaPanel";
 import { DraftsPanel, ReviewDialog } from "./ReviewPanel";
 import { type DiffMode, DiffView } from "./DiffView";
 
-type Props = { snapshot: Snapshot; onSnapshot: (snapshot: Snapshot) => void; onClose: () => void };
+type Props = {
+  snapshot: Snapshot;
+  onSnapshot: (snapshot: Snapshot) => void;
+  onClose: () => void;
+  /** Siguiente PR por revisar de la bandeja; `open` devuelve un error o null. */
+  next: { label: string; open: () => Promise<string | null> } | null;
+};
 
 const STATUS_LABEL: Record<FileStatus, string> = {
   added: "Nuevo",
@@ -41,7 +54,20 @@ export function displayPath(file: FileChange): string {
   return file.newPath ?? file.oldPath ?? "";
 }
 
-export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
+export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
+  const [goingNext, setGoingNext] = useState(false);
+  const [nextError, setNextError] = useState<string | null>(null);
+  const goNext = async () => {
+    if (!next) return;
+    setGoingNext(true);
+    setNextError(null);
+    const error = await next.open();
+    // Si abrio, este componente se desmonta; si fallo, se muestra el motivo.
+    if (error) {
+      setNextError(error);
+      setGoingNext(false);
+    }
+  };
   const { meta, pr, files } = snapshot;
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<DiffMode>("unified");
@@ -54,17 +80,50 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
   const file = files[selected];
   const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
 
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [aside, setAside] = useState<"chat" | "drafts" | "threads">("chat");
+  const [asideOpen, setAsideOpen] = useState(() => localStorage.getItem("workspace.asideOpen") !== "false");
+  const toggleAside = (open: boolean) => {
+    setAsideOpen(open);
+    localStorage.setItem("workspace.asideOpen", String(open));
+  };
+  const openAside = (t: "chat" | "drafts" | "threads") => {
+    setAside(t);
+    toggleAside(true);
+  };
+  const mainRef = useRef<HTMLElement>(null);
+  // Snapshot cuyo estado ya se restauro; hasta entonces no se guarda nada encima.
+  const restoredFor = useRef<string | null>(null);
+
   useEffect(() => {
+    const saved = loadState(localStorage, snapshot.id);
+    restoredFor.current = null;
     setAnalysis(null);
     setSelectedBlock(-1);
+    if (saved) {
+      setTab(saved.tab);
+      setAside(saved.aside);
+      setSelection(saved.selection);
+      const index = files.findIndex((f) => displayPath(f) === saved.filePath);
+      if (index >= 0) setSelected(index);
+    }
     analysisApi
       .get(snapshot.id)
-      .then(setAnalysis)
-      .catch(() => setAnalysis(null));
-  }, [snapshot.id]);
-
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [aside, setAside] = useState<"chat" | "drafts">("chat");
+      .then((loaded) => {
+        setAnalysis(loaded);
+        const index = loaded && saved?.blockId ? loaded.blocks.findIndex((b) => b.id === saved.blockId) : -1;
+        if (index >= 0) setSelectedBlock(index);
+      })
+      .catch(() => setAnalysis(null))
+      .finally(() => {
+        restoredFor.current = snapshot.id;
+        requestAnimationFrame(() => {
+          if (saved && mainRef.current) mainRef.current.scrollTop = saved.scrollTop;
+        });
+      });
+  }, [snapshot.id, files]);
+  const [account, setAccount] = useState<string | null>(null);
+  const [code, setCode] = useState<CodeTarget | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [prefill, setPrefill] = useState<string | null>(null);
@@ -83,9 +142,45 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
 
   useEffect(loadReview, [loadReview]);
 
+  const persist = useCallback(() => {
+    if (restoredFor.current !== snapshot.id) return;
+    saveState(localStorage, snapshot.id, {
+      tab,
+      filePath: file ? displayPath(file) : null,
+      blockId: block?.id ?? null,
+      aside,
+      scrollTop: mainRef.current?.scrollTop ?? 0,
+      selection,
+      savedAt: Date.now(),
+    });
+  }, [snapshot.id, tab, file, block, aside, selection]);
+
+  useEffect(persist, [persist]);
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, 300);
+    };
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      main.removeEventListener("scroll", onScroll);
+    };
+  }, [persist]);
+
   const toggleReviewed = async (blockId: string) => {
     const next = reviewed.has(blockId) ? "unreviewed" : "reviewed";
     await reviewApi.setBlockState(snapshot.id, blockId, next).catch(() => undefined);
+    loadReview();
+  };
+  // Comentar con un bloque abierto cuenta como haberlo revisado.
+  const onCommented = async () => {
+    const target = blockToMarkAfterComment(tab === "blocks" && block ? block.id : null, reviewed);
+    if (target) await reviewApi.setBlockState(snapshot.id, target, "reviewed").catch(() => undefined);
     loadReview();
   };
   const refresh = async () => {
@@ -107,7 +202,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
       setRefreshing(false);
     }
   };
-  const pendingDrafts = drafts.filter((d) => d.status === "pending").length;
+  const pendingDrafts = drafts.filter((d) => d.status === "pending" || d.status === "approved" || d.status === "obsolete").length;
 
   const selectLine = (path: string, side: Side, line: number, extend: boolean) => {
     setSelection((current) => {
@@ -179,6 +274,17 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         >
           &larr; Otro PR
         </button>
+        {next && (
+          <button
+            type="button"
+            onClick={goNext}
+            disabled={goingNext}
+            title={`Siguiente por revisar: ${next.label}`}
+            className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {goingNext ? "Abriendo..." : "Siguiente PR \u2192"}
+          </button>
+        )}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold" title={meta.title}>
             {meta.title}
@@ -189,19 +295,58 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
             {meta.isDraft && " · Draft"} &middot; {meta.state.toLowerCase()}
           </p>
         </div>
+        <StackBadge snapshotId={snapshot.id} />
+        <AccountPicker owner={pr.owner} repo={pr.repo} onAccount={setAccount} />
         <span className="text-xs">
           <span className="text-emerald-400">+{totals.add}</span>{" "}
           <span className="text-red-400">-{totals.del}</span>
         </span>
-        <button
-          type="button"
-          onClick={() => setMode((m) => (m === "split" ? "unified" : "split"))}
-          aria-pressed={mode === "split"}
-          className="rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800"
-          title="Alternar vista (S)"
+        {selection && status?.objectsAvailable && (
+          <span className="flex items-center gap-1 text-xs" role="group" aria-label="Abrir codigo de la seleccion">
+            {(["method", "class", null] as const).map((kind) => (
+              <button
+                key={kind ?? "file"}
+                type="button"
+                onClick={() => {
+                  const index = files.findIndex(
+                    (f) => (selection.side === "LEFT" ? f.oldPath : f.newPath) === selection.path,
+                  );
+                  if (index >= 0)
+                    setCode({
+                      snapshotId: snapshot.id,
+                      fileIndex: index,
+                      path: selection.path,
+                      side: selection.side,
+                      line: selection.startLine,
+                      kind,
+                    });
+                }}
+                className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800"
+                title="Codigo real del commit, sin enviarlo al agente"
+              >
+                {kind === "method" ? "Metodo" : kind === "class" ? "Clase" : "Archivo"}
+              </button>
+            ))}
+          </span>
+        )}
+        <div
+          role="group"
+          aria-label="Vista del diff"
+          title="Como se muestra el codigo: una columna con - y +, o antes y despues en dos columnas (S)"
+          className="flex overflow-hidden rounded border border-zinc-700 text-xs"
         >
-          {mode === "split" ? "Unificado" : "Lado a lado"}
-        </button>
+          {(["unified", "split"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`px-2 py-1 ${mode === m ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800"}`}
+            >
+              {m === "unified" ? "Unificado" : "Lado a lado"}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={refresh}
@@ -227,6 +372,11 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
         </button>
       </header>
 
+      {nextError && (
+        <p role="alert" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-red-400">
+          No se pudo abrir el siguiente PR: {nextError}
+        </p>
+      )}
       {refreshNote && (
         <p role="status" className="border-b border-zinc-800 bg-zinc-900 px-4 py-1.5 text-xs text-zinc-300">
           {refreshNote}
@@ -322,7 +472,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           </div>
         </nav>
 
-        <main className="min-w-0 flex-1 overflow-auto">
+        <main ref={mainRef} className="min-w-0 flex-1 overflow-auto">
           {tab === "delta" ? (
             <DeltaPanel
               key={snapshot.id}
@@ -345,9 +495,17 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                   onSelectLine={selectLine}
                   reviewed={reviewed.has(block.id)}
                   onToggleReviewed={() => toggleReviewed(block.id)}
+                  onCommented={onCommented}
+                  drafts={drafts}
+                  onNextBlock={
+                    selectedBlock < analysis.blocks.length - 1 ? () => setSelectedBlock(selectedBlock + 1) : null
+                  }
+                  onPrevBlock={selectedBlock > 0 ? () => setSelectedBlock(selectedBlock - 1) : null}
+                  onSummary={() => setSelectedBlock(-1)}
+                  index={selectedBlock}
                 />
               ) : (
-                <AnalysisSummary analysis={analysis} snapshot={snapshot} />
+                <PrSummary analysis={analysis} snapshot={snapshot} onOpenBlock={setSelectedBlock} />
               )
             ) : (
               <p className="p-6 text-sm text-zinc-500">
@@ -371,9 +529,50 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
           )}
         </main>
 
-        <aside aria-label="Asistente y comentarios" className="flex w-96 shrink-0 flex-col border-l border-zinc-800">
-          <div role="tablist" className="flex border-b border-zinc-800 text-xs">
-            {(["chat", "drafts"] as const).map((t) => (
+        {!asideOpen && (
+          <nav aria-label="Asistente y comentarios" className="flex w-11 shrink-0 flex-col items-center gap-1 border-l border-zinc-800 py-2">
+            <button
+              type="button"
+              onClick={() => toggleAside(true)}
+              title="Mostrar panel"
+              aria-label="Mostrar panel"
+              className="mb-2 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              «
+            </button>
+            {(["chat", "drafts", "threads"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => openAside(t)}
+                title={t === "chat" ? "Chat" : t === "drafts" ? "Borradores" : "Conversaciones"}
+                className="relative rounded-md px-1 py-3 text-[11px] text-zinc-400 [writing-mode:vertical-rl] hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                {t === "chat" ? "Chat" : t === "drafts" ? "Borradores" : "Conversaciones"}
+                {t === "drafts" && pendingDrafts > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 rounded-full bg-sky-600 px-1 text-[9px] text-white [writing-mode:horizontal-tb]">
+                    {pendingDrafts}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
+        <aside
+          aria-label="Asistente y comentarios"
+          className={asideOpen ? "flex w-96 shrink-0 flex-col border-l border-zinc-800" : "hidden"}
+        >
+          <div role="tablist" className="flex items-stretch border-b border-zinc-800 text-xs">
+            <button
+              type="button"
+              onClick={() => toggleAside(false)}
+              title="Minimizar panel"
+              aria-label="Minimizar panel"
+              className="px-2.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              »
+            </button>
+            {(["chat", "drafts", "threads"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -382,7 +581,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
                 onClick={() => setAside(t)}
                 className={`flex-1 px-3 py-2 ${aside === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
               >
-                {t === "chat" ? "Chat" : `Comentarios (${pendingDrafts})`}
+                {t === "chat" ? "Chat" : t === "drafts" ? `Borradores (${pendingDrafts})` : "Conversaciones"}
               </button>
             ))}
           </div>
@@ -396,7 +595,7 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               onReference={openReference}
               onDraft={(text) => {
                 setPrefill(text);
-                setAside("drafts");
+                openAside("drafts");
               }}
             />
           </div>
@@ -405,13 +604,16 @@ export function Workspace({ snapshot, onSnapshot, onClose }: Props) {
               snapshotId={snapshot.id}
               drafts={drafts}
               onChange={loadReview}
+              onCreated={onCommented}
               selection={selection}
               prefill={prefill}
               onPrefillUsed={() => setPrefill(null)}
             />
           </div>
+          {aside === "threads" && <ThreadsPanel snapshotId={snapshot.id} account={account} onGoTo={goTo} />}
         </aside>
       </div>
+      {code && <CodeViewer target={code} onClose={() => setCode(null)} />}
       {reviewing && (
         <ReviewDialog snapshotId={snapshot.id} onClose={() => setReviewing(false)} onPublished={loadReview} />
       )}

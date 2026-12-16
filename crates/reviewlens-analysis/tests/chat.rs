@@ -87,6 +87,8 @@ fn block() -> Block {
         questions: vec![],
         findings: vec![],
         unclassified: false,
+        scope: None,
+        scope_reason: String::new(),
     }
 }
 

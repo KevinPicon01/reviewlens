@@ -29,7 +29,7 @@ pub fn output_schema() -> String {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "required": ["title", "intent", "category", "risk", "riskReasons", "fragmentIds", "evidence", "questions", "findings"],
+                    "required": ["title", "intent", "category", "risk", "riskReasons", "fragmentIds", "evidence", "questions", "findings", "scope", "scopeReason"],
                     "properties": {
                         "title": {"type": "string"},
                         "intent": {"type": "string"},
@@ -39,15 +39,19 @@ pub fn output_schema() -> String {
                         "fragmentIds": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                         "evidence": {"type": "array", "items": evidence},
                         "questions": {"type": "array", "items": {"type": "string"}},
+                        "scope": {"enum": ["necessary", "justified", "doubtful", "noEvidence"]},
+                        "scopeReason": {"type": "string"},
                         "findings": {
                             "type": "array",
                             "items": {
                                 "type": "object",
-                                "required": ["severity", "hypothesis", "impact", "evidence", "confidence"],
+                                "required": ["severity", "title", "hypothesis", "impact", "suggestion", "evidence", "confidence"],
                                 "properties": {
                                     "severity": {"enum": ["info", "minor", "major", "critical"]},
+                                    "title": {"type": "string"},
                                     "hypothesis": {"type": "string"},
                                     "impact": {"type": "string"},
+                                    "suggestion": {"type": "string"},
                                     "evidence": {"type": "array", "items": evidence},
                                     "confidence": {"enum": ["low", "medium", "high"]}
                                 }
@@ -78,7 +82,18 @@ low para formato o cambios mecanicos verificables; unknown si falta contexto. Lo
 bajo riesgo por defecto.\n\
 - La evidencia apunta a archivos de este PR, con lineas reales (RIGHT = version nueva, LEFT = anterior). \
 Distingue observation, inference e hypothesis.\n\
-- Los hallazgos son hipotesis por verificar; la confianza es cualitativa.\n\
+- Los hallazgos son hipotesis por verificar; la confianza es cualitativa. Solo lees archivos: \
+no afirmes haber ejecutado pruebas ni que pasan o fallan.\n\
+- Cada hallazgo es un comentario util para el autor, breve y directo: title dice el problema \
+en una frase de hasta 12 palabras (sin la solucion); hypothesis explica por que ocurre con un \
+escenario concreto (que entrada o estado, que resultado incorrecto), en maximo 2 frases; impact \
+dice la consecuencia en 1 frase; suggestion propone que cambiar y que test agregar, en maximo 2 \
+frases. Nombra metodos o variables, no repitas rutas ni numeros de linea (ya van en evidence). \
+No reportes estilo ni preferencias sin consecuencia.\n\
+- Alcance de cada bloque frente a la descripcion del PR: necessary si la descripcion lo pide, \
+justified si es soporte directo de lo pedido (tests, migraciones, ajustes requeridos), doubtful si \
+no se relaciona con lo descrito, noEvidence si no hay descripcion o no alcanza para decidir. \
+No inventes requisitos que la descripcion no menciona. Explica el motivo en scopeReason.\n\
 - Puedes leer archivos del directorio de trabajo (version nueva) para entender el contexto.\n\
 - Escribe titulos, intenciones, preguntas y hallazgos en espanol, breves y concretos.\n\
 - Responde solo con el JSON pedido.\n\n",

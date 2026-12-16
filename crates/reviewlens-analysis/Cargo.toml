@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+reviewlens-diff = { version = "0.1.0", path = "../reviewlens-diff" }
 reviewlens-core = { version = "0.1.0", path = "../reviewlens-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
@@ -17,5 +18,4 @@ time = { version = "0.3.55", features = ["formatting"] }
 tokio-util = "0.7.20"
 
 [dev-dependencies]
-reviewlens-diff = { version = "0.1.0", path = "../reviewlens-diff" }
 tokio = { version = "1.54.1", features = ["rt", "macros"] }
