@@ -19,12 +19,16 @@ docker run --rm --platform "linux/$arch" \
     pnpm install --frozen-lockfile
     cargo test --workspace 2>&1 | grep -E "test result|FAILED|panicked" | awk "/test result/{p+=\$4;f+=\$6} /FAILED|panicked/{print} END{print \"linux tests: passed\",p,\"failed\",f; exit f>0}"
     pnpm --filter desktop exec vitest run | grep -E "Tests "
-    pnpm --filter desktop tauri build --bundles deb,appimage
+    pnpm --filter desktop tauri build --bundles deb
+    # La AppImage no se puede armar bajo emulacion (Docker amd64 en un Mac arm64): el emulador
+    # rechaza las herramientas AppImage que descarga el empaquetador. En ese caso se entrega
+    # solo el .deb y la AppImage se arma en un equipo nativo.
+    pnpm --filter desktop tauri build --bundles appimage || echo "AVISO: AppImage no generada en este equipo"
     version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
     deb=$(ls target/release/bundle/deb/*.deb | head -1)
-    app=$(ls target/release/bundle/appimage/*.AppImage | head -1)
+    app=$(ls target/release/bundle/appimage/*.AppImage 2>/dev/null | head -1 || true)
     cp "$deb" "/out/ReviewLens-${version}-linux-'"$arch"'.deb"
-    cp "$app" "/out/ReviewLens-${version}-linux-'"$arch"'.AppImage"
+    if [ -n "$app" ]; then cp "$app" "/out/ReviewLens-${version}-linux-'"$arch"'.AppImage"; fi
     cd /out && sha256sum ReviewLens-${version}-linux-'"$arch"'.* | grep -v sha256 > ReviewLens-${version}-linux-'"$arch"'.sha256
     ls -la /out
   '

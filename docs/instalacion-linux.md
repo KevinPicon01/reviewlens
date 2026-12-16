@@ -1,7 +1,8 @@
 # Instalar ReviewLens en Linux
 
-ReviewLens se distribuye para Linux x86_64 en dos formatos. Ambos funcionan en distros de
-2022 en adelante (Ubuntu 22.04, Debian 12, Fedora 36 o más nuevas).
+ReviewLens se distribuye para Linux en formato .deb (x86_64 y arm64) y AppImage (por ahora
+solo arm64). Funciona en distros de 2022 en adelante (Ubuntu 22.04, Debian 12, Fedora 36 o
+más nuevas).
 
 ## 1. Instalar la app
 
@@ -13,12 +14,16 @@ sudo apt install ./ReviewLens-<version>-linux-amd64.deb
 
 Queda en el menú de aplicaciones como **ReviewLens**.
 
-**Cualquier distro (AppImage):**
+**Cualquier distro (AppImage, cuando esté disponible para tu arquitectura):**
 
 ```bash
-chmod +x ReviewLens-<version>-linux-amd64.AppImage
-./ReviewLens-<version>-linux-amd64.AppImage
+chmod +x ReviewLens-<version>-linux-<arquitectura>.AppImage
+./ReviewLens-<version>-linux-<arquitectura>.AppImage
 ```
+
+La AppImage x86_64 no se puede generar desde un Mac (el emulador de Docker rechaza las
+herramientas de empaquetado); se arma en un equipo Linux x86_64 con
+`pnpm release:linux`.
 
 Si la AppImage no abre y menciona FUSE, instala `libfuse2` (`sudo apt install libfuse2` en
 Ubuntu 22.04, `libfuse2t64` en Ubuntu 24.04) o ejecútala con
