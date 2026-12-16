@@ -48,6 +48,13 @@ En todos los casos necesitas:
 Al abrir ReviewLens por primera vez, una guía revisa git, GitHub CLI, tu cuenta y tu agente.
 Cada paso tiene un botón que abre la terminal con el comando exacto.
 
+**Instalar con tu agente:** abre Claude Code o Codex en una carpeta vacía y pídele:
+
+> Instala ReviewLens siguiendo el AGENTS.md de https://github.com/KevinPicon01/reviewlens
+
+El agente compila y abre la app; se detiene cuando necesita tu contraseña, una ventana del
+sistema o un inicio de sesión. Las instrucciones que sigue están en [AGENTS.md](AGENTS.md).
+
 ### Generar instaladores para compartir
 
 ```bash
