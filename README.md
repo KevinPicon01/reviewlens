@@ -37,9 +37,9 @@ Si te compartieron `ReviewLens-<version>-mac-universal.dmg`, sigue
 [docs/instalacion.md](docs/instalacion.md): no necesitas compilar nada y la app te guía en la
 configuración al abrirla por primera vez.
 
-En Linux, sigue [docs/instalacion-linux.md](docs/instalacion-linux.md) (.deb o AppImage). El
-soporte de Linux está en verificación: falta comprobar el sandbox de Codex en un equipo
-Linux real.
+En Linux, sigue [docs/instalacion-linux.md](docs/instalacion-linux.md) (.deb o AppImage). La
+compilación y los tests pasan en Ubuntu 22.04 (arm64); falta probar la app abierta y el
+sandbox de Codex en un equipo Linux real.
 
 Para generar el .dmg universal (Apple Silicon e Intel) desde el código:
 

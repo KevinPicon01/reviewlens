@@ -63,6 +63,6 @@ comentarios, y envía el código del PR que analizas al proveedor del agente que
 ## Desinstalar
 
 ```bash
-sudo apt remove reviewlens        # si instalaste el .deb
+sudo apt remove review-lens       # si instalaste el .deb
 rm -rf ~/.local/share/dev.reviewlens.desktop ~/.config/dev.reviewlens.desktop
 ```
