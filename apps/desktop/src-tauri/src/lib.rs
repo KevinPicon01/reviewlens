@@ -254,6 +254,16 @@ async fn analyze_snapshot(
     result
 }
 
+/// Imagenes de la descripcion del PR como data URLs.
+#[tauri::command]
+async fn pr_images(
+    app: State<'_, App>,
+    id: String,
+    sources: Vec<String>,
+) -> Result<Vec<reviewlens_core::PrImage>, AppError> {
+    app.pr_images(&id, sources).await
+}
+
 /// Si hay un analisis en curso para el snapshot (por ejemplo, iniciado antes de recargar la vista).
 #[tauri::command]
 fn analysis_running(runs: State<'_, Runs>, id: String) -> bool {
@@ -782,6 +792,7 @@ pub fn run() {
             analyze_snapshot,
             cancel_analysis,
             analysis_running,
+            pr_images,
             get_analysis,
             open_session,
             delete_session,

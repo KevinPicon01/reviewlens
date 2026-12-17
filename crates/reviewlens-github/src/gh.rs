@@ -184,6 +184,30 @@ impl Gh {
             .collect())
     }
 
+    /// Descripcion del PR en HTML. En repos privados, sus imagenes traen enlaces firmados y
+    /// temporales que se pueden descargar sin sesion.
+    pub async fn pull_body_html(&self, pr: &PrRef) -> Result<String, AppError> {
+        let endpoint = format!("repos/{}/{}/pulls/{}", pr.owner, pr.repo, pr.number);
+        let limits = Limits {
+            max_stdout: 8 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let out = self
+            .run(
+                &[
+                    "api",
+                    &endpoint,
+                    "-H",
+                    "Accept: application/vnd.github.html+json",
+                    "--jq",
+                    ".body_html // \"\"",
+                ],
+                limits,
+            )
+            .await?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     /// Comentarios de revision existentes en el PR (todas las paginas).
     pub async fn list_review_comments(&self, pr: &PrRef) -> Result<Vec<RemoteComment>, AppError> {
         let endpoint = format!(

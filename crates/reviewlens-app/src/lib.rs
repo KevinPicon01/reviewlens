@@ -1434,6 +1434,46 @@ impl App {
             .await
     }
 
+    /// Imagenes de la descripcion del PR como data URLs. Usa la cuenta de gh del repo para
+    /// obtener los enlaces firmados de las imagenes privadas; solo descarga de GitHub.
+    pub async fn pr_images(
+        &self,
+        snapshot_id: &str,
+        sources: Vec<String>,
+    ) -> Result<Vec<reviewlens_core::PrImage>, AppError> {
+        use reviewlens_github::images::{fetch_data_url, html_image_sources, signed_url_for};
+        const MAX_IMAGES: usize = 20;
+        let snapshot = self.snapshot(snapshot_id).await?;
+        let signed = match self.gh_for(&snapshot.pr.owner, &snapshot.pr.repo).await {
+            Ok(gh) => gh
+                .pull_body_html(&snapshot.pr)
+                .await
+                .map(|html| html_image_sources(&html))
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let mut out = Vec::new();
+        for src in sources.into_iter().take(MAX_IMAGES) {
+            let result = match signed_url_for(&src, &signed) {
+                Some(url) => fetch_data_url(&url).await.map_err(|e| e.message),
+                None => Err("La imagen no es de GitHub; abrela en el navegador.".to_string()),
+            };
+            out.push(match result {
+                Ok(data) => reviewlens_core::PrImage {
+                    src,
+                    data_url: Some(data),
+                    error: None,
+                },
+                Err(error) => reviewlens_core::PrImage {
+                    src,
+                    data_url: None,
+                    error: Some(error),
+                },
+            });
+        }
+        Ok(out)
+    }
+
     /// Cliente gh para un repositorio, con su cuenta elegida si la hay.
     pub async fn gh_for(&self, owner: &str, repo: &str) -> Result<reviewlens_github::Gh, AppError> {
         let gh = reviewlens_github::Gh::locate()?;

@@ -1,4 +1,7 @@
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
+import type { PrImage } from "../bindings/PrImage";
+import { api } from "../lib/api";
 import type { Block } from "../bindings/Block";
 import type { Risk } from "../bindings/Risk";
 import type { Scope } from "../bindings/Scope";
@@ -42,9 +45,32 @@ const SCOPE_CHIP: Record<Scope, { label: string; tone: string }> = {
 type Props = { analysis: Analysis; snapshot: Snapshot; onOpenBlock: (index: number) => void };
 
 /** Resumen del PR: lo que dice el autor, lo que entiende el agente y el tamano del cambio. */
+/** Imagenes de la descripcion por URL original; `undefined` mientras cargan. */
+const ImagesContext = createContext<Map<string, PrImage> | undefined>(undefined);
+
+function imageSources(sections: Section[]): string[] {
+  const out = new Set<string>();
+  for (const s of sections) for (const b of s.blocks) if (b.kind === "image") out.add(b.src);
+  return [...out];
+}
+
 export function PrSummary({ analysis, snapshot, onOpenBlock }: Props) {
   const meta = snapshot.meta;
-  const sections = parseBody(meta.body);
+  const sections = useMemo(() => parseBody(meta.body), [meta.body]);
+  const sources = useMemo(() => imageSources(sections), [sections]);
+  const [images, setImages] = useState<Map<string, PrImage> | undefined>(undefined);
+  useEffect(() => {
+    setImages(undefined);
+    if (sources.length === 0) return;
+    let active = true;
+    api
+      .prImages(snapshot.id, sources)
+      .then((list) => active && setImages(new Map(list.map((i) => [i.src, i]))))
+      .catch(() => active && setImages(new Map()));
+    return () => {
+      active = false;
+    };
+  }, [snapshot.id, sources]);
   const filled = sections.filter((s) => !isPlaceholder(s));
   const empty = sections.filter((s) => isPlaceholder(s) && s.title);
   const links = filled.filter((s) => s.kind === "links");
@@ -59,6 +85,7 @@ export function PrSummary({ analysis, snapshot, onOpenBlock }: Props) {
     : 100;
 
   return (
+    <ImagesContext.Provider value={images}>
     <div className="mx-auto max-w-5xl space-y-8 p-6 text-sm">
       <header className="space-y-3">
         <h1 className="text-xl font-semibold leading-snug tracking-tight text-zinc-50">{meta.title}</h1>
@@ -136,7 +163,11 @@ export function PrSummary({ analysis, snapshot, onOpenBlock }: Props) {
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {main.map((s, i) => (
-              <AuthorCard key={i} section={s} wide={s.kind === "what" || s.kind === "other" || main.length === 1} />
+              <AuthorCard
+                key={i}
+                section={s}
+                wide={s.kind === "what" || s.kind === "other" || main.length === 1 || s.blocks.some((b) => b.kind === "image")}
+              />
             ))}
           </div>
         )}
@@ -164,6 +195,7 @@ export function PrSummary({ analysis, snapshot, onOpenBlock }: Props) {
         confianza del agente es cualitativa, no una probabilidad.
       </p>
     </div>
+    </ImagesContext.Provider>
   );
 }
 
@@ -245,7 +277,45 @@ function MdBlockView({ block, steps }: { block: MdBlock; steps: boolean }) {
   if (block.kind === "code") {
     return <pre className="overflow-x-auto rounded-lg bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-300">{block.text}</pre>;
   }
+  if (block.kind === "image") return <PrImageView src={block.src} alt={block.alt} />;
   return <ListView items={block.items} ordered={block.ordered} steps={steps} />;
+}
+
+/** Imagen de la descripcion: se descarga con la cuenta de gh del repo; clic para verla grande. */
+function PrImageView({ src, alt }: { src: string; alt: string }) {
+  const images = useContext(ImagesContext);
+  const [zoom, setZoom] = useState(false);
+  const image = images?.get(src);
+  if (!images) {
+    return <div className="flex h-40 animate-pulse items-center justify-center rounded-lg bg-zinc-800/60 text-xs text-zinc-500">Cargando imagen...</div>;
+  }
+  if (!image?.dataUrl) {
+    return (
+      <p className="rounded-lg border border-dashed border-zinc-700 px-3 py-2 text-xs text-zinc-400">
+        No se pudo mostrar la imagen{image?.error ? `: ${image.error}` : "."}{" "}
+        <a href={src} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">
+          Abrir en GitHub
+        </a>
+      </p>
+    );
+  }
+  return (
+    <>
+      <button type="button" onClick={() => setZoom(true)} className="block w-full cursor-zoom-in" title="Ver en grande">
+        <img src={image.dataUrl} alt={alt} className="max-h-[420px] w-full rounded-lg border border-zinc-800 object-contain" />
+      </button>
+      {zoom && (
+        <button
+          type="button"
+          onClick={() => setZoom(false)}
+          className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-6"
+          aria-label="Cerrar imagen"
+        >
+          <img src={image.dataUrl} alt={alt} className="max-h-full max-w-full rounded-lg object-contain" />
+        </button>
+      )}
+    </>
+  );
 }
 
 function ListView({ items, ordered, steps, depth = 0 }: { items: ListItem[]; ordered: boolean; steps: boolean; depth?: number }) {

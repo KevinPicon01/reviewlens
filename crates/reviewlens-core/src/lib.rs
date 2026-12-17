@@ -20,7 +20,7 @@ pub mod stack;
 pub use agent::AgentEvent;
 pub use analysis::{
     Analysis, AnalysisActivity, AnalysisProgress, Block, Category, Confidence, Coverage, Evidence,
-    EvidenceKind, Finding, Fragment, Risk, Severity,
+    EvidenceKind, Finding, Fragment, PrImage, Risk, Severity,
 };
 pub use analysis::{FindingReview, FindingState, Scope};
 pub use chat::{
