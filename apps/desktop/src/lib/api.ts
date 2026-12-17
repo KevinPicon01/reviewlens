@@ -95,11 +95,12 @@ export async function sendMessage(
   sessionId: string,
   question: string,
   selection: Selection | null,
+  findingId: string | null,
   onEvent: (e: ChatEvent) => void,
 ): Promise<ChatMessage> {
   const channel = new Channel<ChatEvent>();
   channel.onmessage = onEvent;
-  return invoke<ChatMessage>("send_message", { sessionId, question, selection, onEvent: channel });
+  return invoke<ChatMessage>("send_message", { sessionId, question, selection, findingId, onEvent: channel });
 }
 
 /** Ayuda para configurar un agente; el texto llega por partes en `onText`. */

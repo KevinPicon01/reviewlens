@@ -299,6 +299,7 @@ async fn send_message(
     session_id: String,
     question: String,
     selection: Option<Selection>,
+    finding_id: Option<String>,
     on_event: Channel<ChatEvent>,
 ) -> Result<ChatMessage, AppError> {
     app.require_supported_agent().await?;
@@ -323,9 +324,16 @@ async fn send_message(
         let snapshot = app.snapshot(&session.snapshot_id).await?;
         let view = app.ensure_agent_view(&snapshot).await?;
         let mut runner = ClaudeChatRunner::new(agent, view.path, cancel.clone());
-        app.chat(&session_id, &question, selection, &mut runner, &mut |e| {
-            let _ = on_event.send(e);
-        })
+        app.chat_about(
+            &session_id,
+            &question,
+            selection,
+            finding_id.as_deref(),
+            &mut runner,
+            &mut |e| {
+                let _ = on_event.send(e);
+            },
+        )
         .await
     }
     .await;

@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis } from "../bindings/Analysis";
+import type { Finding } from "../bindings/Finding";
 import type { Draft } from "../bindings/Draft";
 import type { AppError } from "../bindings/AppError";
 import type { Evidence } from "../bindings/Evidence";
@@ -82,6 +83,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
   // Mientras no hay analisis guardado, se muestran los bloques de los lotes ya terminados.
   const analysis = savedAnalysis ?? (analyzing ? (run?.partial ?? null) : null);
   const [selectedBlock, setSelectedBlock] = useState(-1);
+  const [focusFinding, setFocusFinding] = useState<Finding | null>(null);
   const file = files[selected];
   const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
 
@@ -554,6 +556,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
                   onPrevBlock={selectedBlock > 0 ? () => setSelectedBlock(selectedBlock - 1) : null}
                   onSummary={() => setSelectedBlock(-1)}
                   index={selectedBlock}
+                  onFocusFinding={setFocusFinding}
                 />
               ) : (
                 <PrSummary analysis={analysis} snapshot={snapshot} onOpenBlock={setSelectedBlock} />
@@ -643,6 +646,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
               scopeLabel={tab === "blocks" && block ? block.title : "PR completo"}
               selection={selection}
               onClearSelection={() => setSelection(null)}
+              focus={tab === "blocks" && block ? focusFinding : null}
               onReference={openReference}
               onDraft={(text) => {
                 setPrefill(text);

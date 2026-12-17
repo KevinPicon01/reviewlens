@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use reviewlens_analysis::chat::{ChatContext, ChatRunner, build_chat_prompt, parse_references};
+use reviewlens_analysis::chat::{
+    ChatContext, ChatRunner, FindingFocus, build_chat_prompt, parse_references,
+};
 use reviewlens_analysis::{BatchLimits, BatchRunner};
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +20,7 @@ use reviewlens_core::{
     Selection, Side, Snapshot, WorkspaceStatus, context_target,
 };
 use reviewlens_core::{CodeSymbol, CodeSymbolKind, SymbolContext};
-use reviewlens_core::{FindingReview, FindingState};
+use reviewlens_core::{Finding, FindingReview, FindingState};
 use reviewlens_core::{Inbox, InboxEntry, InboxScope, LocalReviewState};
 use reviewlens_core::{RemoteComment, ThreadList, ThreadState, apply_thread_states, group_threads};
 use reviewlens_core::{StackInfo, StackStatus};
@@ -194,6 +196,21 @@ impl App {
         runner: &mut R,
         on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> Result<ChatMessage, AppError> {
+        self.chat_about(session_id, question, selection, None, runner, on_event)
+            .await
+    }
+
+    /// Como `chat`, con el hallazgo que el usuario tiene en pantalla. Un id que ya no existe
+    /// (por ejemplo, tras reanalizar) se ignora.
+    pub async fn chat_about<R: ChatRunner>(
+        &self,
+        session_id: &str,
+        question: &str,
+        selection: Option<Selection>,
+        finding_id: Option<&str>,
+        runner: &mut R,
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
+    ) -> Result<ChatMessage, AppError> {
         let question = question.trim();
         if question.is_empty() || question.chars().count() > MAX_QUESTION_CHARS {
             return Err(invalid("La pregunta esta vacia o es demasiado larga."));
@@ -217,6 +234,31 @@ impl App {
             (Some(id), Some(a)) => a.blocks.iter().find(|b| &b.id == id).cloned(),
             _ => None,
         };
+        let focused: Option<Finding> = match (finding_id, &analysis) {
+            (Some(fid), Some(a)) => a
+                .blocks
+                .iter()
+                .flat_map(|b| b.findings.iter())
+                .find(|f| f.id == fid)
+                .cloned(),
+            _ => None,
+        };
+        let mut evidence_lines: Vec<Vec<(u32, String)>> = Vec::new();
+        if let Some(finding) = &focused {
+            for ev in &finding.evidence {
+                let sel = Selection {
+                    path: ev.path.clone(),
+                    side: ev.side,
+                    start_line: ev.start_line,
+                    end_line: ev.end_line,
+                };
+                evidence_lines.push(
+                    self.selection_lines(&snapshot, &sel)
+                        .await
+                        .unwrap_or_default(),
+                );
+            }
+        }
 
         let user = ChatMessage {
             id: uuid::Uuid::new_v4().to_string(),
@@ -238,6 +280,10 @@ impl App {
             selection_lines: &selection_lines,
             history: &session.messages,
             question,
+            focus: focused.as_ref().map(|finding| FindingFocus {
+                finding,
+                evidence_lines: &evidence_lines,
+            }),
         });
         let sink = std::sync::Mutex::new(on_event);
         let partial = std::sync::Mutex::new(String::new());

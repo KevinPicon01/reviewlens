@@ -3,6 +3,7 @@ import type { AppError } from "../bindings/AppError";
 import type { ChatMessage } from "../bindings/ChatMessage";
 import type { ChatSession } from "../bindings/ChatSession";
 import type { Reference } from "../bindings/Reference";
+import type { Finding } from "../bindings/Finding";
 import type { Selection } from "../bindings/Selection";
 import { chatApi, sendMessage, toAppError } from "../lib/api";
 import { splitByReferences } from "../lib/references";
@@ -14,6 +15,8 @@ type Props = {
   scopeLabel: string;
   selection: Selection | null;
   onClearSelection: () => void;
+  /** Hallazgo en pantalla: la pregunta se responde sobre el y su codigo. */
+  focus: Finding | null;
   onReference: (reference: Reference) => void;
   /** Convierte una respuesta en borrador editable. */
   onDraft: (text: string) => void;
@@ -25,7 +28,19 @@ const SUGGESTIONS = [
   "Que tests faltan para cubrir este cambio?",
 ];
 
-export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearSelection, onReference, onDraft }: Props) {
+export function ChatPanel({
+  snapshotId,
+  blockId,
+  scopeLabel,
+  selection,
+  onClearSelection,
+  focus,
+  onReference,
+  onDraft,
+}: Props) {
+  // El usuario puede quitar el foco de un hallazgo; vuelve al cambiar de hallazgo.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const activeFocus = focus && focus.id !== dismissed ? focus : null;
   const [session, setSession] = useState<ChatSession | null>(null);
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<string | null>(null);
@@ -56,7 +71,7 @@ export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearS
     setTool(null);
     setQuestion("");
     try {
-      await sendMessage(session.id, text, selection, (event) => {
+      await sendMessage(session.id, text, selection, activeFocus?.id ?? null, (event) => {
         switch (event.type) {
           case "accepted":
             append(event.message);
@@ -149,6 +164,22 @@ export function ChatPanel({ snapshotId, blockId, scopeLabel, selection, onClearS
           send(question);
         }}
       >
+        {activeFocus && (
+          <div className="flex items-center gap-2 rounded-md border border-orange-900/60 bg-orange-950/20 px-2 py-1 text-xs">
+            <span className="shrink-0 text-orange-300">Sobre:</span>
+            <span className="min-w-0 flex-1 truncate text-zinc-200" title={activeFocus.title || activeFocus.hypothesis}>
+              {activeFocus.title || activeFocus.hypothesis}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissed(activeFocus.id)}
+              className="text-zinc-400 hover:text-zinc-200"
+              title="Preguntar sobre el bloque completo"
+            >
+              Quitar
+            </button>
+          </div>
+        )}
         {selection && (
           <div className="flex items-center gap-2 text-xs text-sky-300">
             <span className="min-w-0 flex-1 truncate font-mono">
