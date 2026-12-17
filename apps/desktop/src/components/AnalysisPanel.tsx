@@ -227,6 +227,7 @@ export function BlockView({
   onPrevBlock,
   onSummary,
   index,
+  onFocusFinding,
 }: {
   analysis: Analysis;
   block: Block;
@@ -249,6 +250,8 @@ export function BlockView({
   onSummary: () => void;
   /** Posicion del bloque en el analisis, desde 0. */
   index: number;
+  /** Hallazgo visible en el carrusel; null si no hay ninguno. */
+  onFocusFinding?: (finding: Finding | null) => void;
 }) {
   const byId = new Map(analysis.fragments.map((f) => [f.id, f]));
   const total = analysis.blocks.length;
@@ -366,6 +369,7 @@ export function BlockView({
           stateError={stateError}
           category={CATEGORY_LABEL[block.category]}
           onNextBlock={onNextBlock}
+          onFocus={onFocusFinding}
           {...excerptProps}
         />
       )}
@@ -519,8 +523,11 @@ function FindingCarousel({
   stateError,
   category,
   onNextBlock,
+  onFocus,
   ...excerptProps
 }: {
+  /** Avisa el hallazgo visible, para que el chat responda sobre el. */
+  onFocus?: (finding: Finding | null) => void;
   findings: Finding[];
   states: Record<string, FindingState>;
   onState: (id: string, s: FindingState) => void;
@@ -539,6 +546,11 @@ function FindingCarousel({
   const current = ordered[Math.min(index, ordered.length - 1)];
   const progress = findingProgress(ordered, states);
   const last = index >= ordered.length - 1;
+
+  useEffect(() => {
+    onFocus?.(current ?? null);
+  }, [current?.id]);
+  useEffect(() => () => onFocus?.(null), []);
 
   const go = (target: number | "nextBlock" | null) => {
     if (target === null) return;

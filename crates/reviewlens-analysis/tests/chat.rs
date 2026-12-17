@@ -1,10 +1,12 @@
 //! Contrato E3, casos 3, 5 y 6 (tmp/test-first/E3-chat/casos.md).
 
-use reviewlens_analysis::chat::{ChatContext, HISTORY_LIMIT, build_chat_prompt, parse_references};
+use reviewlens_analysis::chat::{
+    ChatContext, FindingFocus, HISTORY_LIMIT, build_chat_prompt, parse_references,
+};
 use reviewlens_analysis::inventory;
 use reviewlens_core::{
-    Block, Category, ChatMessage, MessageStatus, PrRef, PullRequestMeta, Risk, Role, Selection,
-    Side, Snapshot,
+    Block, Category, ChatMessage, Confidence, Evidence, EvidenceKind, Finding, MessageStatus,
+    PrRef, PullRequestMeta, Risk, Role, Selection, Severity, Side, Snapshot,
 };
 
 const DIFF: &str = "diff --git a/src/app.rs b/src/app.rs
@@ -134,6 +136,7 @@ fn ctx<'a>(
         selection_lines: lines,
         history,
         question: "Que hace esto?",
+        focus: None,
     }
 }
 
@@ -180,4 +183,56 @@ fn prompt_includes_context_and_rules() {
     assert!(prompt.contains("[ref:"));
     assert!(prompt.contains("Que hace esto?"));
     assert!(prompt.contains(&s.meta.head_sha));
+}
+
+// El hallazgo que el usuario tiene en pantalla llega al prompt con su codigo, y la pregunta se
+// interpreta sobre el, no sobre el proyecto entero.
+#[test]
+fn prompt_focuses_on_the_finding_on_screen() {
+    let s = snapshot();
+    let frags = inventory(&s);
+    let b = block();
+    let finding = Finding {
+        id: "h1".into(),
+        severity: Severity::Major,
+        title: "Sobrescribir response_body es fragil".into(),
+        hypothesis: "send_file ya fija el body".into(),
+        impact: "La descarga puede llegar vacia".into(),
+        suggestion: "Usar un bloque ensure".into(),
+        evidence: vec![Evidence {
+            path: "src/app.rs".into(),
+            side: Side::Right,
+            start_line: 2,
+            end_line: 2,
+            kind: EvidenceKind::Inference,
+            note: "linea que reemplaza el body".into(),
+        }],
+        confidence: Confidence::Medium,
+        verification: "unverified".into(),
+    };
+    let lines = vec![vec![(2, "TWO".to_string())]];
+    let mut context = ctx(&s, &frags, Some(&b), None, &[], &[]);
+    context.focus = Some(FindingFocus {
+        finding: &finding,
+        evidence_lines: &lines,
+    });
+    let prompt = build_chat_prompt(&context);
+    assert!(prompt.contains("EN PANTALLA"), "{prompt}");
+    for text in [
+        "Sobrescribir response_body es fragil",
+        "send_file ya fija el body",
+        "La descarga puede llegar vacia",
+        "Usar un bloque ensure",
+        "src/app.rs lineas 2-2",
+        "2: TWO",
+    ] {
+        assert!(prompt.contains(text), "falta {text:?}");
+    }
+    let rule = prompt
+        .find("se refiere a lo que esta EN PANTALLA")
+        .expect("regla de foco");
+    assert!(rule < prompt.find("Pregunta del usuario").unwrap());
+
+    let without = build_chat_prompt(&ctx(&s, &frags, Some(&b), None, &[], &[]));
+    assert!(!without.contains("<<<EN PANTALLA"));
 }

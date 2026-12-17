@@ -260,3 +260,93 @@ async fn delete_session_removes_history() {
     assert_ne!(fresh.id, session.id);
     assert!(fresh.messages.is_empty());
 }
+
+// El id del hallazgo en pantalla se resuelve en el analisis guardado y su codigo llega al prompt.
+#[tokio::test]
+async fn focused_finding_reaches_the_prompt() {
+    use reviewlens_core::{
+        Analysis, Block, Category, Confidence, Coverage, Evidence, EvidenceKind, Finding, Risk,
+        Severity,
+    };
+    let (_d, f, app, id) = setup().await;
+    app.link_repo("octo", "demo", &f.local).await.unwrap();
+    app.fetch_objects(&id).await.unwrap();
+    let finding = Finding {
+        id: "h1".into(),
+        severity: Severity::Major,
+        title: "Hallazgo en pantalla".into(),
+        hypothesis: "explicacion".into(),
+        impact: "impacto".into(),
+        suggestion: String::new(),
+        evidence: vec![Evidence {
+            path: "app/models/user.rb".into(),
+            side: Side::Right,
+            start_line: 1,
+            end_line: 1,
+            kind: EvidenceKind::Observation,
+            note: String::new(),
+        }],
+        confidence: Confidence::High,
+        verification: "unverified".into(),
+    };
+    app.store()
+        .save_analysis(&Analysis {
+            snapshot_id: id.clone(),
+            adapter: "fake".into(),
+            prompt_version: "v".into(),
+            created_at: String::new(),
+            fragments: vec![],
+            blocks: vec![Block {
+                id: "b1".into(),
+                title: "Bloque".into(),
+                intent: String::new(),
+                category: Category::Fix,
+                risk: Risk::Low,
+                risk_reasons: vec![],
+                fragment_ids: vec![],
+                evidence: vec![],
+                questions: vec![],
+                findings: vec![finding],
+                unclassified: false,
+                scope: None,
+                scope_reason: String::new(),
+            }],
+            coverage: Coverage {
+                total_lines: 0,
+                covered_lines: 0,
+                unclassified_lines: 0,
+            },
+            warnings: vec![],
+        })
+        .await
+        .unwrap();
+    let session = app.open_session(&id, Some("b1")).await.unwrap();
+    let mut r = runner(Reply::Text("ok"));
+    app.chat_about(
+        &session.id,
+        "aca puede fallar?",
+        None,
+        Some("h1"),
+        &mut r,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    let prompt = r.prompts.lock().unwrap()[0].clone();
+    assert!(prompt.contains("Hallazgo en pantalla"), "{prompt}");
+    assert!(prompt.contains("1: class User"), "{prompt}");
+
+    // Un id que no existe no rompe la pregunta: se responde sin foco.
+    let mut other = runner(Reply::Text("ok"));
+    app.chat_about(
+        &session.id,
+        "y esto?",
+        None,
+        Some("nope"),
+        &mut other,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(!other.prompts.lock().unwrap()[0].contains("<<<EN PANTALLA"));
+}
