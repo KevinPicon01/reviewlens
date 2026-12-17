@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { InboxEntry } from "./bindings/InboxEntry";
 import type { Snapshot } from "./bindings/Snapshot";
 import { SetupScreen } from "./components/SetupScreen";
+import { ViewBar } from "./components/ViewBar";
 import { Workspace } from "./components/Workspace";
 import { inboxApi, toAppError } from "./lib/api";
 import { loadVisibility, nextToReview } from "./lib/inbox";
@@ -21,9 +22,9 @@ export default function App() {
       .catch(() => setNext(null));
   }, [snapshot?.id]);
 
-  if (!snapshot) return <SetupScreen onOpen={setSnapshot} />;
-  const pr = snapshot.pr;
-  return (
+  const pr = snapshot?.pr;
+  const main =
+    snapshot && pr ? (
     <Workspace
       key={`${pr.owner}/${pr.repo}#${pr.number}`}
       snapshot={snapshot}
@@ -43,5 +44,14 @@ export default function App() {
         }
       }
     />
+    ) : (
+      <SetupScreen onOpen={setSnapshot} />
+    );
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-auto">{main}</div>
+      <ViewBar />
+    </div>
   );
 }

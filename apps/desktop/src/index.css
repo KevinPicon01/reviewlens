@@ -80,3 +80,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .analysis-indeterminate { animation: none; left: 0; opacity: 0.4; }
 }
+
+/* Ancho "Amplio" de la barra inferior: el contenido de lectura ocupa los lados. */
+html[data-width="wide"] .reading {
+  max-width: 1600px;
+}

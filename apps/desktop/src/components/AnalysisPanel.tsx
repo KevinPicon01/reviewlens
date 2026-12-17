@@ -288,7 +288,7 @@ export function BlockView({
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-5 text-sm">
+    <div className="mx-auto reading max-w-5xl space-y-6 p-5 text-sm">
       <nav aria-label="Navegacion entre bloques" className="flex items-center gap-2 text-xs text-zinc-400">
         <button type="button" onClick={onSummary} className="rounded-md px-2 py-1 hover:bg-zinc-800 hover:text-zinc-200">
           ← Resumen del PR
