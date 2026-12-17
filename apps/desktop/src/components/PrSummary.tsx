@@ -86,7 +86,7 @@ export function PrSummary({ analysis, snapshot, onOpenBlock }: Props) {
 
   return (
     <ImagesContext.Provider value={images}>
-    <div className="mx-auto max-w-5xl space-y-8 p-6 text-sm">
+    <div className="mx-auto reading max-w-5xl space-y-8 p-6 text-sm">
       <header className="space-y-3">
         <h1 className="text-xl font-semibold leading-snug tracking-tight text-zinc-50">{meta.title}</h1>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-400">
