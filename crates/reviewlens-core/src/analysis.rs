@@ -229,3 +229,14 @@ pub struct AnalysisActivity {
     /// La politica de solo lectura la rechazo.
     pub denied: bool,
 }
+
+/// Imagen de la descripcion del PR, lista para mostrar o con el motivo por el que no se pudo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PrImage {
+    /// URL tal como aparece en la descripcion.
+    pub src: String,
+    pub data_url: Option<String>,
+    pub error: Option<String>,
+}

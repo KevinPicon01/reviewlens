@@ -5,7 +5,8 @@ export type ListItem = { text: string; checked: boolean | null; children: ListIt
 export type MdBlock =
   | { kind: "paragraph"; text: string }
   | { kind: "list"; ordered: boolean; items: ListItem[] }
-  | { kind: "code"; text: string };
+  | { kind: "code"; text: string }
+  | { kind: "image"; src: string; alt: string };
 export type SectionKind = "problem" | "what" | "test" | "risk" | "links" | "visual" | "other";
 export type Section = { title: string | null; kind: SectionKind; blocks: MdBlock[] };
 
@@ -13,6 +14,26 @@ const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/;
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const CHECK = /^\[([ xX])\]\s+(.*)$/;
 const LINK_DEF = /^\s*\[[^\]]+\]:\s+\S+/;
+const IMAGE = /<img\b[^>]*>|!\[([^\]]*)\]\(([^)\s]+)\)/gi;
+
+type Piece = { text: string } | { image: { src: string; alt: string } };
+
+/** Separa una linea en texto e imagenes (`<img>` de GitHub o `![alt](url)`); solo acepta http(s). */
+function splitImages(line: string): Piece[] {
+  const pieces: Piece[] = [];
+  let last = 0;
+  for (const m of line.matchAll(IMAGE)) {
+    const tag = m[0];
+    const src = m[2] ?? /\bsrc\s*=\s*"([^"]*)"|\bsrc\s*=\s*'([^']*)'/i.exec(tag)?.slice(1).find(Boolean);
+    const alt = m[1] ?? /\balt\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ?? "";
+    if (!src || !/^https?:\/\//i.test(src)) continue;
+    if (m.index! > last) pieces.push({ text: line.slice(last, m.index) });
+    pieces.push({ image: { src, alt } });
+    last = m.index! + tag.length;
+  }
+  if (last < line.length) pieces.push({ text: line.slice(last) });
+  return pieces;
+}
 
 const norm = (s: string) =>
   s
@@ -117,6 +138,16 @@ export function parseBody(markdown: string): Section[] {
       }
     }
     flushList();
+    const pieces = splitImages(raw);
+    if (pieces.some((p) => "image" in p)) {
+      for (const piece of pieces) {
+        if ("image" in piece) {
+          flushParagraph();
+          current.blocks.push({ kind: "image", ...piece.image });
+        } else if (piece.text.trim()) paragraph.push(piece.text.trim());
+      }
+      continue;
+    }
     paragraph.push(raw.trim());
   }
   if (code) current.blocks.push({ kind: "code", text: (code as string[]).join("\n") });

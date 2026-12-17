@@ -4,6 +4,7 @@
 //! procesos se ejecutan sin shell, con argumentos validados, timeout y salida acotada.
 
 pub mod gh;
+pub mod images;
 pub mod pr_url;
 
 pub use gh::{Gh, validate_login};

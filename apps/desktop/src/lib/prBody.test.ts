@@ -113,6 +113,30 @@ describe("parseBody", () => {
   });
 });
 
+describe("imagenes", () => {
+  it("reconoce <img> de GitHub y ![alt](url) como bloques de imagen", () => {
+    const [section] = parseBody(
+      '## Screenshots\n\n<img width="1910" height="905" alt="image" src="https://github.com/user-attachments/assets/3f05d7e6" />\n\nTexto ![captura](https://github.com/user-attachments/assets/abc) despues',
+    );
+    expect(section.blocks).toEqual([
+      { kind: "image", src: "https://github.com/user-attachments/assets/3f05d7e6", alt: "image" },
+      { kind: "paragraph", text: "Texto" },
+      { kind: "image", src: "https://github.com/user-attachments/assets/abc", alt: "captura" },
+      { kind: "paragraph", text: "despues" },
+    ]);
+  });
+
+  it("una seccion con solo una imagen no es de relleno", () => {
+    const [section] = parseBody("## Screenshots\n\n![x](https://github.com/user-attachments/assets/a)");
+    expect(isPlaceholder(section)).toBe(false);
+  });
+
+  it("ignora imagenes sin src http(s)", () => {
+    const [section] = parseBody('## A\n\n<img src="javascript:alert(1)">\n![x](file:///etc/passwd)');
+    expect(JSON.stringify(section.blocks)).not.toContain('"image"');
+  });
+});
+
 describe("sectionKind", () => {
   it.each([
     ["Contexto", "problem"],

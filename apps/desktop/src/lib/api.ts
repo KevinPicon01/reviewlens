@@ -2,6 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Analysis } from "../bindings/Analysis";
 import type { AnalysisActivity } from "../bindings/AnalysisActivity";
+import type { PrImage } from "../bindings/PrImage";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
 import { createRunStore } from "./analysisRun";
 import type { SetupAction } from "../bindings/SetupAction";
@@ -51,6 +52,7 @@ export function toAppError(value: unknown): AppError {
 
 export const api = {
   getHealth: () => invoke<HealthReport>("get_health"),
+  prImages: (id: string, sources: string[]) => invoke<PrImage[]>("pr_images", { id, sources }),
   setAgent: (kind: AgentKind) => invoke<void>("set_agent", { kind }),
   openAgentLogin: (kind: AgentKind) => invoke<void>("open_agent_login", { kind }),
   openSetupTerminal: (action: SetupAction) => invoke<void>("open_setup_terminal", { action }),
