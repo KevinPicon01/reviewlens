@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CodeContext } from "../bindings/CodeContext";
 import type { CodeSymbolKind } from "../bindings/CodeSymbolKind";
 import type { Side } from "../bindings/Side";
 import { api, toAppError } from "../lib/api";
+import { highlightLines, languageFor } from "../lib/highlight";
 
 const PAGE = 2000;
 
@@ -69,6 +70,14 @@ export function CodeViewer({ target, onClose }: { target: CodeTarget; onClose: (
   }, [target]);
 
   const lines = pages.flatMap((p) => p.lines);
+  const html = useMemo(
+    () =>
+      highlightLines(
+        lines.map((l) => l.content),
+        languageFor(target.path),
+      ),
+    [pages, target.path],
+  );
   const last = pages[pages.length - 1];
   const more = target.kind === null && last && !last.binary && lines.length < last.totalLines;
 
@@ -99,12 +108,12 @@ export function CodeViewer({ target, onClose }: { target: CodeTarget; onClose: (
         )}
         {note && <p className="p-4 text-sm text-amber-300">{note}</p>}
         {last?.binary && <p className="p-4 text-sm text-zinc-500">Archivo binario: no se muestra su contenido.</p>}
-        <table className="w-full border-collapse font-mono text-xs leading-5">
+        <table className="code w-full border-collapse font-mono text-xs leading-5">
           <tbody>
-            {lines.map((l) => (
+            {lines.map((l, i) => (
               <tr key={l.number} className={l.number === target.line ? "bg-sky-950/60" : undefined}>
                 <td className="w-12 select-none pr-3 text-right align-top text-zinc-600">{l.number}</td>
-                <td className="whitespace-pre-wrap break-all pr-4">{l.content}</td>
+                <td className="whitespace-pre-wrap break-all pr-4" dangerouslySetInnerHTML={{ __html: html[i] }} />
               </tr>
             ))}
           </tbody>

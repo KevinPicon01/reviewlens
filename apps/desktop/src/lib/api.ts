@@ -1,7 +1,9 @@
 // Envoltorios tipados sobre el IPC de Tauri. Los tipos vienen de Rust (src/bindings).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Analysis } from "../bindings/Analysis";
+import type { AnalysisActivity } from "../bindings/AnalysisActivity";
 import type { AnalysisProgress } from "../bindings/AnalysisProgress";
+import { createRunStore } from "./analysisRun";
 import type { SetupAction } from "../bindings/SetupAction";
 import type { AgentKind } from "../bindings/AgentKind";
 import type { AppError } from "../bindings/AppError";
@@ -66,15 +68,24 @@ export const api = {
     invoke<SymbolContext>("get_symbol_context", { id, fileIndex, side, line, kind }),
 };
 
-export async function analyzeSnapshot(id: string, onProgress: (p: AnalysisProgress) => void): Promise<Analysis> {
-  const channel = new Channel<AnalysisProgress>();
-  channel.onmessage = onProgress;
-  return invoke<Analysis>("analyze_snapshot", { id, onProgress: channel });
+export async function analyzeSnapshot(
+  id: string,
+  on: { progress: (p: AnalysisProgress) => void; activity: (a: AnalysisActivity) => void },
+): Promise<Analysis> {
+  const progress = new Channel<AnalysisProgress>();
+  progress.onmessage = on.progress;
+  const activity = new Channel<AnalysisActivity>();
+  activity.onmessage = on.activity;
+  return invoke<Analysis>("analyze_snapshot", { id, onProgress: progress, onActivity: activity });
 }
+
+/** Analisis en curso por snapshot; sobreviven a los cambios de pestana. */
+export const analysisRuns = createRunStore<Analysis>(analyzeSnapshot);
 
 export const analysisApi = {
   get: (id: string) => invoke<Analysis | null>("get_analysis", { id }),
   cancel: (id: string) => invoke<void>("cancel_analysis", { id }),
+  running: (id: string) => invoke<boolean>("analysis_running", { id }),
   findingStates: (snapshotId: string) => invoke<FindingReview[]>("finding_states", { snapshotId }),
   setFindingState: (snapshotId: string, findingId: string, state: FindingState) =>
     invoke<void>("set_finding_state", { snapshotId, findingId, state }),

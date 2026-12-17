@@ -6,17 +6,20 @@ use std::time::Duration;
 use reviewlens_agents::claude_code::RunRequest;
 use reviewlens_agents::local::LocalAgent;
 use reviewlens_analysis::BatchRunner;
-use reviewlens_core::{AgentEvent, AppError, ErrorCode};
+use reviewlens_core::{AgentEvent, AnalysisActivity, AppError, ErrorCode};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 /// Tope por lote de analisis (seccion 06: 10 minutos).
 pub const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(600);
 
+type ActivitySink = Box<dyn FnMut(AnalysisActivity) + Send>;
+
 pub struct ClaudeRunner {
     agent: LocalAgent,
     workdir: PathBuf,
     cancel: CancellationToken,
+    activity: Option<ActivitySink>,
 }
 
 impl ClaudeRunner {
@@ -25,7 +28,14 @@ impl ClaudeRunner {
             agent: agent.into(),
             workdir,
             cancel,
+            activity: None,
         }
+    }
+
+    /// Recibe cada herramienta que el agente usa, para mostrar actividad mientras analiza.
+    pub fn with_activity(mut self, sink: impl FnMut(AnalysisActivity) + Send + 'static) -> Self {
+        self.activity = Some(Box::new(sink));
+        self
     }
 }
 
@@ -42,8 +52,22 @@ impl BatchRunner for ClaudeRunner {
             json_schema: Some(schema),
         };
         let mut terminal: Option<AgentEvent> = None;
+        let activity = &mut self.activity;
         self.agent
             .run(req, self.cancel.clone(), &mut |event| {
+                if let AgentEvent::ToolStatus {
+                    tool,
+                    detail,
+                    denied,
+                } = &event
+                    && let Some(sink) = activity.as_mut()
+                {
+                    sink(AnalysisActivity {
+                        tool: tool.clone(),
+                        detail: detail.clone(),
+                        denied: *denied,
+                    });
+                }
                 if event.is_terminal() {
                     terminal = Some(event);
                 }

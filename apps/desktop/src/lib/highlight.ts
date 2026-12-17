@@ -13,6 +13,7 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
+import type { DiffLine } from "../bindings/DiffLine";
 import type { EvidenceKind } from "../bindings/EvidenceKind";
 
 const LANGUAGES = { bash, css, go, javascript, json, markdown, python, ruby, rust, sql, typescript, xml, yaml };
@@ -63,6 +64,55 @@ export function highlightLine(content: string, language: string | null): string 
   } catch {
     return escape(content);
   }
+}
+
+/**
+ * HTML seguro por linea, coloreando las lineas como un solo texto: un comentario o string de
+ * varias lineas conserva su color. Las etiquetas abiertas al final de una linea se cierran y se
+ * reabren en la siguiente, asi cada linea es HTML balanceado.
+ */
+export function highlightLines(lines: string[], language: string | null): string[] {
+  if (!language) return lines.map(escape);
+  let html: string;
+  try {
+    html = hljs.highlight(lines.join("\n"), { language, ignoreIllegals: true }).value;
+  } catch {
+    return lines.map(escape);
+  }
+  const out: string[] = [];
+  const open: string[] = [];
+  let current = "";
+  for (const token of html.split(/(<span[^>]*>|<\/span>|\n)/)) {
+    if (!token) continue;
+    if (token === "\n") {
+      out.push(current + "</span>".repeat(open.length));
+      current = open.join("");
+    } else {
+      if (token.startsWith("<span")) open.push(token);
+      else if (token === "</span>") open.pop();
+      current += token;
+    }
+  }
+  out.push(current);
+  return out.length === lines.length ? out : lines.map((l) => highlightLine(l, language));
+}
+
+/** HTML por id de linea de un hunk: el lado viejo (contexto y borrado) y el nuevo (contexto y agregado) por separado. */
+export function highlightHunk(lines: DiffLine[], language: string | null): Map<string, string> {
+  const result = new Map<string, string>();
+  const side = (kinds: DiffLine["kind"][]) => {
+    const picked = lines.filter((l) => kinds.includes(l.kind));
+    highlightLines(
+      picked.map((l) => l.content),
+      language,
+    ).forEach((html, i) => {
+      const line = picked[i];
+      if (line.kind !== "CONTEXT" || kinds.includes("ADD")) result.set(line.id, html);
+    });
+  };
+  side(["CONTEXT", "DELETE"]);
+  side(["CONTEXT", "ADD"]);
+  return new Map(lines.map((l) => [l.id, result.get(l.id) ?? escape(l.content)]));
 }
 
 /** Lo visto en el codigo no necesita aviso; lo deducido o supuesto si. */

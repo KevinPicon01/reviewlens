@@ -156,3 +156,26 @@ async fn claude_runner_maps_results() {
         ErrorCode::ParseError
     );
 }
+
+// La actividad del agente (herramientas de lectura) llega a quien muestra el progreso.
+#[tokio::test]
+async fn claude_runner_reports_agent_activity() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join(".fake-mode"), "tool").unwrap();
+    let agent = ClaudeCode::with_executable(fake_claude());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let mut runner = ClaudeRunner::new(agent, work.path().to_path_buf(), CancellationToken::new())
+        .with_activity(move |a| sink.lock().unwrap().push(a));
+    let _ = runner.run("prompt".into(), "{}".into()).await;
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].tool, "Read");
+    assert!(!seen[0].denied);
+    assert!(
+        seen[0]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("hello.txt"))
+    );
+}

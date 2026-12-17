@@ -13,8 +13,9 @@ import type { FileChange } from "../bindings/FileChange";
 import type { FileStatus } from "../bindings/FileStatus";
 import type { Snapshot } from "../bindings/Snapshot";
 import type { WorkspaceStatus } from "../bindings/WorkspaceStatus";
-import { analysisApi, api, deltaApi, reviewApi, toAppError } from "../lib/api";
+import { analysisApi, analysisRuns, api, deltaApi, reviewApi, toAppError } from "../lib/api";
 import { AnalyzeButton, BlockList, BlockView } from "./AnalysisPanel";
+import { useAnalysisRun } from "../lib/useAnalysisRun";
 import { PrSummary } from "./PrSummary";
 import { AccountPicker } from "./AccountPicker";
 import { ChatPanel } from "./ChatPanel";
@@ -75,7 +76,11 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
   const [tab, setTab] = useState<"blocks" | "files" | "delta">("blocks");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [savedAnalysis, setAnalysis] = useState<Analysis | null>(null);
+  const run = useAnalysisRun(snapshot.id);
+  const analyzing = run?.status === "running";
+  // Mientras no hay analisis guardado, se muestran los bloques de los lotes ya terminados.
+  const analysis = savedAnalysis ?? (analyzing ? (run?.partial ?? null) : null);
   const [selectedBlock, setSelectedBlock] = useState(-1);
   const file = files[selected];
   const block = analysis && selectedBlock >= 0 ? analysis.blocks[selectedBlock] : undefined;
@@ -141,6 +146,57 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
   }, [snapshot.id]);
 
   useEffect(loadReview, [loadReview]);
+
+  // Un analisis iniciado antes (otra vista o antes de recargar) sigue en el backend: se muestra
+  // como en curso y se consulta hasta que termine.
+  useEffect(() => {
+    if (analysisRuns.get(snapshot.id)) return;
+    let active = true;
+    analysisApi
+      .running(snapshot.id)
+      .then((running) => {
+        if (running && active) analysisRuns.adopt(snapshot.id);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [snapshot.id]);
+
+  useEffect(() => {
+    if (!run?.adopted || run.status !== "running") return;
+    const timer = setInterval(() => {
+      analysisApi
+        .running(snapshot.id)
+        .then((running) => {
+          if (!running) analysisRuns.finishAdopted(snapshot.id);
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [run?.adopted, run?.status, snapshot.id]);
+
+  // El resultado llega aunque el boton de analizar no este a la vista.
+  const sawPartial = useRef(false);
+  if (analyzing && run?.partial) sawPartial.current = true;
+  useEffect(() => {
+    if (run?.status !== "done") return;
+    const keep = sawPartial.current;
+    sawPartial.current = false;
+    const apply = (a: Analysis) => {
+      setAnalysis(a);
+      setSelectedBlock((i) => (keep ? i : -1));
+      loadReview();
+    };
+    const result = analysisRuns.takeResult(snapshot.id);
+    if (result) apply(result);
+    else if (run.adopted)
+      analysisApi
+        .get(snapshot.id)
+        .then((a) => a && apply(a))
+        .catch(() => {});
+    // Solo reacciona al cambio de estado del analisis.
+  }, [run?.status]);
 
   const persist = useCallback(() => {
     if (restoredFor.current !== snapshot.id) return;
@@ -404,6 +460,9 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
                 onClick={() => setTab(t)}
                 className={`flex-1 px-3 py-2 ${tab === t ? "border-b-2 border-sky-500 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
               >
+                {t === "blocks" && analyzing && (
+                  <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400 align-middle" title="Analizando" />
+                )}
                 {t === "blocks"
                   ? `Bloques${analysis ? ` (${analysis.blocks.length})` : ""}`
                   : t === "files"
@@ -420,15 +479,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
               </p>
             ) : tab === "blocks" ? (
               <>
-                <AnalyzeButton
-                  snapshotId={snapshot.id}
-                  hasAnalysis={Boolean(analysis)}
-                  onDone={(a) => {
-                    setAnalysis(a);
-                    setSelectedBlock(-1);
-                    loadReview();
-                  }}
-                />
+                <AnalyzeButton snapshotId={snapshot.id} hasAnalysis={Boolean(savedAnalysis)} />
                 {analysis && (
                   <BlockList
                     analysis={analysis}
