@@ -405,10 +405,21 @@ pub async fn analyze<R: BatchRunner>(
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
+            let partial = (attempt == 1 && !blocks.is_empty()).then(|| {
+                assemble(
+                    snapshot,
+                    &fragments,
+                    blocks.clone(),
+                    Vec::new(),
+                    adapter,
+                    false,
+                )
+            });
             progress(AnalysisProgress {
                 batch: bi as u32 + 1,
                 batches: groups.len() as u32,
                 attempt,
+                partial,
                 message: if attempt == 1 {
                     format!("Analizando lote {} de {}", bi + 1, groups.len())
                 } else {
@@ -448,6 +459,21 @@ pub async fn analyze<R: BatchRunner>(
         return Err(cancelled());
     }
 
+    Ok(assemble(
+        snapshot, &fragments, blocks, warnings, adapter, true,
+    ))
+}
+
+/// Arma el analisis a partir de los bloques validados. Con `complete`, lo que ningun bloque
+/// cubre va a "Sin clasificar"; sin el, es un resultado parcial y eso sigue pendiente.
+fn assemble(
+    snapshot: &Snapshot,
+    fragments: &[Fragment],
+    mut blocks: Vec<Block>,
+    mut warnings: Vec<String>,
+    adapter: &str,
+    complete: bool,
+) -> Analysis {
     let merged = dedupe_findings(&mut blocks);
     if merged > 0 {
         warnings.push(format!(
@@ -464,12 +490,16 @@ pub async fn analyze<R: BatchRunner>(
         .filter(|f| !covered.contains(f.id.as_str()))
         .map(|f| f.id.clone())
         .collect();
-    let unclassified_lines: u32 = fragments
-        .iter()
-        .filter(|f| missing.contains(&f.id))
-        .map(Fragment::weight)
-        .sum();
-    if !missing.is_empty() {
+    let unclassified_lines: u32 = if complete {
+        fragments
+            .iter()
+            .filter(|f| missing.contains(&f.id))
+            .map(Fragment::weight)
+            .sum()
+    } else {
+        0
+    };
+    if complete && !missing.is_empty() {
         blocks.push(Block {
             id: String::new(),
             title: UNCLASSIFIED_TITLE.into(),
@@ -492,7 +522,7 @@ pub async fn analyze<R: BatchRunner>(
         } else {
             format!("b{}", i + 1)
         };
-        apply_rules(snapshot, &fragments, block);
+        apply_rules(snapshot, fragments, block);
     }
 
     let total_lines: u32 = fragments.iter().map(Fragment::weight).sum();
@@ -502,12 +532,12 @@ pub async fn analyze<R: BatchRunner>(
         .filter_map(|id| fragments.iter().find(|f| &f.id == id))
         .map(Fragment::weight)
         .sum();
-    Ok(Analysis {
+    Analysis {
         snapshot_id: snapshot.id.clone(),
         adapter: adapter.into(),
         prompt_version: PROMPT_VERSION.into(),
         created_at: now_rfc3339(),
-        fragments,
+        fragments: fragments.to_vec(),
         blocks,
         coverage: Coverage {
             total_lines,
@@ -515,7 +545,7 @@ pub async fn analyze<R: BatchRunner>(
             unclassified_lines,
         },
         warnings,
-    })
+    }
 }
 
 fn now_rfc3339() -> String {

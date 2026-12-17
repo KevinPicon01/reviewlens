@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FindingState } from "../bindings/FindingState";
 import type { Scope } from "../bindings/Scope";
 import type { Analysis } from "../bindings/Analysis";
-import type { AnalysisProgress } from "../bindings/AnalysisProgress";
-import type { AppError } from "../bindings/AppError";
 import type { Block } from "../bindings/Block";
 import type { Draft } from "../bindings/Draft";
 import type { Evidence } from "../bindings/Evidence";
@@ -17,7 +15,9 @@ import {
   RISK_TONE,
   blockLines,
 } from "../lib/analysis";
-import { analysisApi, analyzeSnapshot, reviewApi, toAppError } from "../lib/api";
+import { analysisApi, analysisRuns, reviewApi, toAppError } from "../lib/api";
+import { type Run, formatElapsed } from "../lib/analysisRun";
+import { useAnalysisRun } from "../lib/useAnalysisRun";
 import { carouselKey, findingProgress, stableOrder } from "../lib/carousel";
 import { evidenceExcerpt } from "../lib/excerpt";
 import { agentPrompt, findingComment, findingTitle } from "../lib/findingText";
@@ -118,51 +118,19 @@ export function BlockList({
 }
 
 /** Lanza el analisis con progreso y cancelacion. */
-export function AnalyzeButton({
-  snapshotId,
-  hasAnalysis,
-  onDone,
-}: {
-  snapshotId: string;
-  hasAnalysis: boolean;
-  onDone: (analysis: Analysis) => void;
-}) {
-  const [progress, setProgress] = useState<AnalysisProgress | null>(null);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
-
-  const start = async () => {
-    setRunning(true);
-    setError(null);
-    setProgress(null);
-    try {
-      onDone(await analyzeSnapshot(snapshotId, setProgress));
-    } catch (e) {
-      setError(toAppError(e));
-    } finally {
-      setRunning(false);
-    }
-  };
+export function AnalyzeButton({ snapshotId, hasAnalysis }: { snapshotId: string; hasAnalysis: boolean }) {
+  const run = useAnalysisRun(snapshotId);
+  const running = run?.status === "running";
+  const error = run?.status === "failed" ? run.error : null;
 
   return (
     <div className="space-y-2 px-3 py-3 text-xs">
-      {running ? (
-        <div className="flex items-center gap-2">
-          <span role="status" className="min-w-0 flex-1 text-zinc-300">
-            {progress?.message ?? "Preparando la vista del agente..."}
-          </span>
-          <button
-            type="button"
-            onClick={() => analysisApi.cancel(snapshotId)}
-            className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800"
-          >
-            Cancelar
-          </button>
-        </div>
+      {running && run ? (
+        <AnalysisProgressCard run={run} onCancel={() => analysisApi.cancel(snapshotId)} />
       ) : (
         <button
           type="button"
-          onClick={start}
+          onClick={() => analysisRuns.start(snapshotId)}
           className="w-full rounded-md bg-sky-600 px-3 py-1.5 font-medium text-white hover:bg-sky-500"
         >
           {hasAnalysis ? "Reanalizar con el agente" : "Analizar con el agente"}
@@ -179,6 +147,65 @@ export function AnalyzeButton({
           "Sin clasificar".
         </p>
       )}
+    </div>
+  );
+}
+
+/** Progreso visible del analisis: etapa, tiempo, lotes y lo ultimo que hizo el agente. */
+function AnalysisProgressCard({ run, onCancel }: { run: Run; onCancel: () => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const p = run.progress;
+  const stage = run.adopted
+    ? "Analisis en curso"
+    : p
+      ? p.attempt > 1
+        ? `Reintentando lote ${p.batch}`
+        : p.batches > 1
+          ? `Analizando lote ${p.batch} de ${p.batches}`
+          : "El agente esta revisando el PR"
+      : "Preparando la copia del PR";
+  const done = p && p.batches > 1 ? ((p.batch - 1) / p.batches) * 100 : null;
+  const ready = run.partial?.blocks.length ?? 0;
+
+  return (
+    <div role="status" className="space-y-2.5 rounded-lg border border-sky-900/60 bg-sky-950/20 p-3">
+      <div className="flex items-center gap-2">
+        <span className="relative flex h-2 w-2" aria-hidden="true">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-400" />
+        </span>
+        <span className="min-w-0 flex-1 font-medium text-zinc-100">{stage}</span>
+        <span className="tabular-nums text-zinc-400">{formatElapsed(now - run.startedAt)}</span>
+      </div>
+      <div className="relative h-1 overflow-hidden rounded-full bg-zinc-800">
+        {done !== null && <div className="absolute inset-y-0 left-0 bg-sky-500 transition-all" style={{ width: `${done}%` }} />}
+        <div className="analysis-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-sky-400/70" />
+      </div>
+      {run.activities.length > 0 && (
+        <ul className="space-y-0.5 font-mono text-[11px] text-zinc-500" aria-label="Actividad del agente">
+          {run.activities.map((a, i) => (
+            <li key={`${i}-${a}`} className={`truncate ${i === run.activities.length - 1 ? "text-zinc-300" : ""}`} title={a}>
+              {a}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+        <span className="min-w-0 flex-1">
+          {ready > 0
+            ? `${ready} ${ready === 1 ? "bloque listo" : "bloques listos"}; ya puedes revisarlos`
+            : run.steps > 0
+              ? `${run.steps} ${run.steps === 1 ? "lectura" : "lecturas"} del agente`
+              : "Puede tardar unos minutos. Puedes seguir navegando el PR."}
+        </span>
+        <button type="button" onClick={onCancel} className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800">
+          Cancelar
+        </button>
+      </div>
     </div>
   );
 }

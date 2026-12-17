@@ -214,4 +214,18 @@ pub struct AnalysisProgress {
     pub batches: u32,
     pub attempt: u32,
     pub message: String,
+    /// Bloques de los lotes ya terminados, al empezar el siguiente. No incluye "Sin
+    /// clasificar": lo que falta todavia se esta analizando.
+    pub partial: Option<Analysis>,
+}
+
+/// Herramienta que el agente usa durante el analisis (leer, buscar), para mostrar actividad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AnalysisActivity {
+    pub tool: String,
+    pub detail: Option<String>,
+    /// La politica de solo lectura la rechazo.
+    pub denied: bool,
 }

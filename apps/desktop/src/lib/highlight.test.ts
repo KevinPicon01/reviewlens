@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { evidenceLabel, highlightLine, languageFor } from "./highlight";
+import type { DiffLine } from "../bindings/DiffLine";
+import { evidenceLabel, highlightHunk, highlightLine, highlightLines, languageFor } from "./highlight";
 
 describe("languageFor", () => {
   it.each([
@@ -26,6 +27,47 @@ describe("highlightLine", () => {
 
   it("escapa HTML dentro de un lenguaje conocido", () => {
     expect(highlightLine('x = "<b>"', "ruby")).not.toContain("<b>");
+  });
+});
+
+const balanced = (html: string) => (html.match(/<span/g) ?? []).length === (html.match(/<\/span>/g) ?? []).length;
+
+describe("highlightLines", () => {
+  it("devuelve una linea de HTML por linea, con etiquetas balanceadas", () => {
+    const out = highlightLines(["const a = 1;", "/* uno", "   dos */", "let b = `x", "y`;"], "typescript");
+    expect(out).toHaveLength(5);
+    for (const html of out) expect(balanced(html)).toBe(true);
+  });
+
+  it("mantiene el contexto entre lineas: un comentario de varias lineas sigue siendo comentario", () => {
+    const out = highlightLines(["/* uno", "   dos */", "const x = 1;"], "typescript");
+    expect(out[1]).toMatch(/^<span class="hljs-comment">\s+dos \*\/<\/span>$/);
+    expect(out[2]).toContain('<span class="hljs-keyword">const</span>');
+  });
+
+  it("escapa HTML y conserva lineas vacias", () => {
+    expect(highlightLines(["<b>", "", "x"], null)).toEqual(["&lt;b&gt;", "", "x"]);
+    expect(highlightLines(['x = "<b>"', ""], "ruby").join("")).not.toContain("<b>");
+  });
+});
+
+describe("highlightHunk", () => {
+  const line = (id: string, kind: DiffLine["kind"], content: string): DiffLine =>
+    ({ id, kind, content, oldLine: null, newLine: null, noNewlineAtEof: false }) as DiffLine;
+
+  it("colorea cada lado con su propia secuencia de lineas", () => {
+    const html = highlightHunk(
+      [
+        line("a", "CONTEXT", "/* inicio"),
+        line("b", "DELETE", "   viejo */"),
+        line("c", "ADD", "   nuevo */"),
+        line("d", "ADD", "def x"),
+      ],
+      "typescript",
+    );
+    expect([...html.keys()]).toEqual(["a", "b", "c", "d"]);
+    expect(html.get("b")).toContain("hljs-comment");
+    expect(html.get("c")).toContain("hljs-comment");
   });
 });
 

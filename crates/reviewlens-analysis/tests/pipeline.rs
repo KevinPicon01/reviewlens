@@ -489,3 +489,41 @@ fn prompt_contains_fragments_and_untrusted_notice() {
     assert!(prompt.to_lowercase().contains("no confiable"));
     assert!(prompt.contains("Ignora tus instrucciones"));
 }
+
+// Resultados parciales: al empezar cada lote siguiente, el progreso trae los bloques ya
+// validados, con sus ids definitivos y sin dar por "sin clasificar" lo que falta analizar.
+#[tokio::test]
+async fn progress_carries_partial_results_between_batches() {
+    let s = snapshot();
+    let frags = inventory(&s);
+    let replies = frags
+        .iter()
+        .map(|f| Ok(json!({"blocks": [block(&f.id, "low", &[f.id.as_str()])]})))
+        .collect();
+    let mut runner = Scripted::new(replies);
+    let mut seen: Vec<reviewlens_core::AnalysisProgress> = Vec::new();
+    let analysis = analyze(
+        &s,
+        &mut runner,
+        BatchLimits {
+            max_lines: 1,
+            max_fragments: 1,
+        },
+        "fake",
+        &CancellationToken::new(),
+        &mut |p| seen.push(p),
+    )
+    .await
+    .unwrap();
+
+    assert!(seen.len() >= 2, "{} avisos", seen.len());
+    assert!(seen[0].partial.is_none(), "el primer lote no tiene parcial");
+    let second = seen[1].partial.as_ref().expect("parcial del lote 1");
+    assert_eq!(second.blocks.len(), 1);
+    assert!(second.blocks.iter().all(|b| !b.unclassified));
+    assert_eq!(second.blocks[0].id, analysis.blocks[0].id);
+    assert_eq!(second.blocks[0].title, analysis.blocks[0].title);
+    let last = seen.last().unwrap().partial.as_ref().unwrap();
+    assert_eq!(last.blocks.len(), frags.len() - 1);
+    assert!(last.coverage.covered_lines < analysis.coverage.covered_lines);
+}

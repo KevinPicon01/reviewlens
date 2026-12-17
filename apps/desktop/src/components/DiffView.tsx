@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { AppError } from "../bindings/AppError";
 import type { ContextLine } from "../bindings/ContextLine";
 import type { DiffLine } from "../bindings/DiffLine";
@@ -7,6 +7,7 @@ import type { Selection } from "../bindings/Selection";
 import type { Side } from "../bindings/Side";
 import { api, toAppError } from "../lib/api";
 import { type Gap, gaps, oldLineFor, splitRows } from "../lib/diffLayout";
+import { highlightHunk, highlightLines, languageFor } from "../lib/highlight";
 
 export type DiffMode = "unified" | "split";
 
@@ -52,6 +53,13 @@ export function DiffView({
   onSelectLine,
   marks = [],
 }: Props) {
+  const language = languageFor(file.newPath ?? file.oldPath ?? "");
+  // HTML coloreado por id de linea; cada hunk se colorea como un texto continuo por lado.
+  const lineHtml = useMemo(() => {
+    const html = new Map<string, string>();
+    for (const hunk of file.hunks) for (const [id, h] of highlightHunk(hunk.lines, language)) html.set(id, h);
+    return html;
+  }, [file, language]);
   const pathFor = (side: Side) => (side === "LEFT" ? file.oldPath : file.newPath);
   const onLine: LineHandler | undefined = onSelectLine
     ? (side, line, extend) => {
@@ -135,13 +143,18 @@ export function DiffView({
           </td>
         </tr>
       ) : null;
-    const lines = (state?.lines ?? []).map((ctx) => (
+    const ctxLines = state?.lines ?? [];
+    const ctxHtml = highlightLines(
+      ctxLines.map((c) => c.content),
+      language,
+    );
+    const lines = ctxLines.map((ctx, i) => (
       <ContextRow
         key={`ctx-${gap.index}-${ctx.number}`}
         mode={mode}
         oldLine={oldLineFor(file.hunks, gap.index, ctx.number)}
         newLine={ctx.number}
-        content={ctx.content}
+        html={ctxHtml[i]}
       />
     ));
     return gap.anchor === "below" ? [button, ...lines] : [...lines, button];
@@ -179,7 +192,7 @@ export function DiffView({
       ) : file.hunks.length === 0 ? (
         <Notice>Sin cambios de contenido (renombre, cambio de modo o archivo vacio).</Notice>
       ) : (
-        <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
+        <table className="code w-full table-fixed border-collapse font-mono text-xs leading-5">
           {mode === "split" ? (
             <colgroup>
               <col className="w-12" />
@@ -206,6 +219,7 @@ export function DiffView({
                 ? splitRows(hunk.lines).map((row) => (
                     <tr key={`${row.left?.id ?? ""}|${row.right?.id ?? ""}`}>
                       <SideCells
+                        html={row.left ? lineHtml.get(row.left.id) : undefined}
                         line={row.left}
                         number={row.left?.oldLine ?? null}
                         withId={row.left !== row.right}
@@ -215,6 +229,7 @@ export function DiffView({
                         marked={isMarked("LEFT", row.left?.oldLine ?? null)}
                       />
                       <SideCells
+                        html={row.right ? lineHtml.get(row.right.id) : undefined}
                         line={row.right}
                         number={row.right?.newLine ?? null}
                         withId
@@ -239,7 +254,7 @@ export function DiffView({
                       <NumberCell value={line.newLine} side="RIGHT" onLine={onLine} />
                       <td className="whitespace-pre-wrap break-all px-2">
                         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
-                        <LineContent line={line} />
+                        <LineContent line={line} html={lineHtml.get(line.id)} />
                       </td>
                     </tr>
                   ))}
@@ -256,14 +271,19 @@ function ContextRow({
   mode,
   oldLine,
   newLine,
-  content,
+  html,
 }: {
   mode: DiffMode;
   oldLine: number;
   newLine: number;
-  content: string;
+  html: string;
 }) {
-  const cell = <td className="whitespace-pre-wrap break-all px-2 text-zinc-300"> {content}</td>;
+  const cell = (
+    <td className="whitespace-pre-wrap break-all px-2">
+      {" "}
+      <span dangerouslySetInnerHTML={{ __html: html }} />
+    </td>
+  );
   return mode === "split" ? (
     <tr>
       <NumberCell value={oldLine} />
@@ -281,6 +301,7 @@ function ContextRow({
 }
 
 function SideCells({
+  html,
   line,
   number,
   withId,
@@ -289,6 +310,7 @@ function SideCells({
   selected,
   marked,
 }: {
+  html?: string;
   line: DiffLine | null;
   number: number | null;
   withId: boolean;
@@ -313,16 +335,17 @@ function SideCells({
         className={`whitespace-pre-wrap break-all px-2 ${marked ? MARK : ROW_TONE[line.kind]} ${selected ? "ring-1 ring-inset ring-sky-500" : ""}`}
       >
         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
-        <LineContent line={line} />
+        <LineContent line={line} html={html} />
       </td>
     </>
   );
 }
 
-function LineContent({ line }: { line: DiffLine }) {
+/** `html` sale de highlight.js, que escapa el contenido; sin el, se muestra el texto plano. */
+function LineContent({ line, html }: { line: DiffLine; html?: string }) {
   return (
     <>
-      {line.content}
+      {html === undefined ? line.content : <span dangerouslySetInnerHTML={{ __html: html }} />}
       {line.noNewlineAtEof && (
         <span className="ml-2 select-none text-zinc-500" title="Sin salto de linea al final del archivo">
           (sin salto de linea final)

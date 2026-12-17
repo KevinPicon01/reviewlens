@@ -13,10 +13,10 @@ use reviewlens_core::CommentPreview;
 use reviewlens_core::Inbox;
 use reviewlens_core::StackInfo;
 use reviewlens_core::{
-    AgentKind, Analysis, AnalysisProgress, AppError, BlockReview, BlockState, ChatEvent,
-    ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode, HealthReport,
-    Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection, SetupAction,
-    SetupTurn, Side, Snapshot, SnapshotSummary, WorkspaceStatus,
+    AgentKind, Analysis, AnalysisActivity, AnalysisProgress, AppError, BlockReview, BlockState,
+    ChatEvent, ChatMessage, ChatSession, Checkpoint, CodeContext, Draft, DraftInput, ErrorCode,
+    HealthReport, Publication, RepoAccounts, ReviewDelta, ReviewEvent, ReviewPreview, Selection,
+    SetupAction, SetupTurn, Side, Snapshot, SnapshotSummary, WorkspaceStatus,
 };
 use reviewlens_core::{CodeSymbolKind, SymbolContext};
 use reviewlens_core::{FindingReview, FindingState};
@@ -217,6 +217,7 @@ async fn analyze_snapshot(
     runs: State<'_, Runs>,
     id: String,
     on_progress: Channel<AnalysisProgress>,
+    on_activity: Channel<AnalysisActivity>,
 ) -> Result<Analysis, AppError> {
     app.require_supported_agent().await?;
     let agent = LocalAgent::locate(app.selected_agent().await?)?;
@@ -237,7 +238,10 @@ async fn analyze_snapshot(
     let result = async {
         let snapshot = app.snapshot(&id).await?;
         let view = app.prepare_agent_view(&snapshot).await?;
-        let mut runner = ClaudeRunner::new(agent, view.path, cancel.clone());
+        let mut runner =
+            ClaudeRunner::new(agent, view.path, cancel.clone()).with_activity(move |a| {
+                let _ = on_activity.send(a);
+            });
         app.analyze(&id, &mut runner, view.warnings, &cancel, &mut |p| {
             let _ = on_progress.send(p);
         })
@@ -248,6 +252,15 @@ async fn analyze_snapshot(
         map.remove(&id);
     }
     result
+}
+
+/// Si hay un analisis en curso para el snapshot (por ejemplo, iniciado antes de recargar la vista).
+#[tauri::command]
+fn analysis_running(runs: State<'_, Runs>, id: String) -> bool {
+    runs.0
+        .lock()
+        .map(|map| map.contains_key(&id))
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -760,6 +773,7 @@ pub fn run() {
             get_symbol_context,
             analyze_snapshot,
             cancel_analysis,
+            analysis_running,
             get_analysis,
             open_session,
             delete_session,
