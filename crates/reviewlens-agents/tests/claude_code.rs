@@ -154,6 +154,7 @@ fn environment_is_minimal_and_keeps_agent_auth() {
         ("CLAUDE_CODE_SESSION_ID", "abc"),
         ("AWS_SECRET_ACCESS_KEY", "s"),
         ("ANTHROPIC_API_KEY", "sk-ant-test"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-test"),
         ("CLAUDE_CODE_USE_BEDROCK", "1"),
     ]
     .iter()
@@ -187,6 +188,7 @@ fn environment_is_minimal_and_keeps_agent_auth() {
     assert_eq!(get("TMPDIR"), Some("/tmp/x"));
     assert_eq!(get("PATH"), Some("/usr/bin:/bin"));
     assert_eq!(get("ANTHROPIC_API_KEY"), Some("sk-ant-test"));
+    assert_eq!(get("CLAUDE_CODE_OAUTH_TOKEN"), Some("sk-ant-oat-test"));
     assert_eq!(get("CLAUDE_CODE_USE_BEDROCK"), Some("1"));
 }
 
