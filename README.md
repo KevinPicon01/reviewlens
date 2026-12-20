@@ -158,8 +158,12 @@ La primera compilación tarda varios minutos. El resultado queda en
 cp -R target/release/bundle/macos/ReviewLens.app /Applications/
 ```
 
-Para actualizar más adelante: `git pull && pnpm install && pnpm build` y vuelve a copiar la
-app.
+**Se actualiza sola.** Cada hora la app revisa `origin/main` de la carpeta del repo con la que
+la compilaste. Si hay cambios, avanza esa carpeta, compila en segundo plano, reemplaza la app y
+se reinicia cuando no hay ningún análisis ni chat en curso (avisa unos segundos antes). No toca
+la carpeta si está en otra rama, tiene cambios sin guardar o commits propios. No se actualiza
+sola si la instalaste desde un `.dmg` o un `.deb`, ni con `REVIEWLENS_NO_AUTO_UPDATE=1`. Para
+actualizar a mano: `git pull && pnpm install && pnpm build` y vuelve a copiar la app.
 
 Si en vez de compilarla recibes la `.app` ya hecha (por ejemplo, en un zip), macOS la
 bloquea por no estar notarizada. Habilítala una vez con

@@ -24,7 +24,7 @@ use reviewlens_core::{RemoteComment, ThreadList, ThreadState};
 use reviewlens_github::{Gh, exec, parse_pr_url, tools};
 use reviewlens_storage::Store;
 use tauri::ipc::Channel;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 /// Analisis en curso por snapshot, para poder cancelarlos.
@@ -729,6 +729,81 @@ async fn open_app(data_dir: PathBuf) -> Result<App, AppError> {
     Ok(app)
 }
 
+/// Actualizacion automatica: cada hora trae origin/main y, si avanzo, compila e instala la
+/// version nueva en segundo plano. Reinicia solo cuando no hay analisis ni chat en curso.
+/// Desactivable con `REVIEWLENS_NO_AUTO_UPDATE=1`; nunca corre en builds de desarrollo.
+fn spawn_auto_update(handle: tauri::AppHandle) {
+    use reviewlens_app::updater::{self, Decision};
+    if cfg!(debug_assertions) || std::env::var_os("REVIEWLENS_NO_AUTO_UPDATE").is_some() {
+        return;
+    }
+    let built = env!("REVIEWLENS_BUILD_SHA");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let Ok(repo) = repo.canonicalize() else {
+        return; // Instalada sin la copia del repo (por ejemplo, desde un .dmg).
+    };
+    let Some(target) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| updater::install_target(&exe, &repo))
+    else {
+        return;
+    };
+    if built.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut failed_for: Option<String> = None;
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        loop {
+            match updater::inspect(&repo, built)
+                .await
+                .map(|s| updater::decide(&s))
+            {
+                Ok(Decision::Update { merge, to })
+                    if failed_for.as_deref() != Some(to.as_str()) =>
+                {
+                    log::info!("actualizacion: compilando {to}");
+                    match updater::apply(&repo, merge, &target).await {
+                        Ok(()) => {
+                            log::info!("actualizacion: instalada {to}");
+                            restart_when_idle(&handle).await;
+                        }
+                        Err(e) => {
+                            log::warn!("actualizacion: {}", e.message);
+                            failed_for = Some(to);
+                        }
+                    }
+                }
+                Ok(Decision::Skip(reason)) => log::info!("actualizacion omitida: {reason}"),
+                Ok(_) => {}
+                Err(e) => log::warn!("actualizacion: {}", e.message),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+        }
+    });
+}
+
+/// Espera a que no haya analisis ni chat en curso, avisa a la interfaz y reinicia.
+async fn restart_when_idle(handle: &tauri::AppHandle) {
+    let idle = |h: &tauri::AppHandle| {
+        h.state::<Runs>()
+            .0
+            .lock()
+            .map(|m| m.is_empty())
+            .unwrap_or(false)
+    };
+    loop {
+        while !idle(handle) {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+        let _ = handle.emit("update-installed", 8u32);
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        if idle(handle) {
+            handle.restart();
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -750,6 +825,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<App>().startup_maintenance().await;
             });
+            spawn_auto_update(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

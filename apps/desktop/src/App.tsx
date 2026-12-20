@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import type { InboxEntry } from "./bindings/InboxEntry";
 import type { Snapshot } from "./bindings/Snapshot";
@@ -11,6 +12,15 @@ import { openInboxEntry } from "./lib/openEntry";
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [next, setNext] = useState<InboxEntry | null>(null);
+  const [updating, setUpdating] = useState(false);
+
+  // La version nueva ya se instalo en segundo plano; la app se reinicia en unos segundos.
+  useEffect(() => {
+    const off = listen<number>("update-installed", () => setUpdating(true));
+    return () => {
+      off.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
 
   // Siguiente PR por revisar segun la bandeja guardada (no usa la red).
   useEffect(() => {
@@ -50,6 +60,11 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
+      {updating && (
+        <div role="status" className="shrink-0 bg-sky-900/80 px-4 py-1.5 text-center text-xs text-sky-100">
+          Se instalo una version nueva de ReviewLens. Reiniciando en unos segundos...
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">{main}</div>
       <ViewBar />
     </div>
