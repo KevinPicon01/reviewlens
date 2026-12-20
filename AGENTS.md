@@ -54,7 +54,8 @@ Este archivo dice cómo recorrerlos.
      `sudo apt install ./target/release/bundle/deb/*.deb` (pide contraseña). Sin apt:
      `--bundles appimage` (o `rpm` en Fedora).
 
-   La primera compilación tarda varios minutos; no la interrumpas.
+   La primera compilación tarda varios minutos; no la interrumpas. No borres ni muevas la
+   carpeta del repo: la app la usa para actualizarse sola desde `main`.
 7. **Abre la app:** macOS `open -a ReviewLens`; Linux `reviewlens-desktop &` (también queda
    en el menú de aplicaciones como ReviewLens).
 8. **Comprueba que abrió:** macOS

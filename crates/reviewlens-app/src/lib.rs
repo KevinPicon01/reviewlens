@@ -29,6 +29,7 @@ use reviewlens_storage::Store;
 
 mod github;
 mod runner;
+pub mod updater;
 pub use github::{GitHub, InboxSource, StackSource, ThreadSource};
 pub use runner::{ClaudeChatRunner, ClaudeRunner};
 
