@@ -190,8 +190,8 @@ export function DraftsPanel({
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3 text-sm">
         {active.length === 0 && (
           <p className="text-xs text-zinc-500">
-            Selecciona lineas en el diff (clic en el numero, Shift+clic para un rango) para anclar un comentario, o
-            escribe uno general. Aprueba los que quieras incluir en la revision final.
+            Selecciona codigo en el diff y pulsa Comentar, elige lineas por su numero (Shift+clic para un rango) o
+            escribe un comentario general. Aprueba los que quieras incluir en la revision final.
           </p>
         )}
         {toApprove.length > 1 && (

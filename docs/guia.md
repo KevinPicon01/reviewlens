@@ -104,6 +104,11 @@ Al abrir un bloque ves, en este orden:
 5. **Cambios del bloque**: el diff completo, plegado cuando hay hallazgos o evidencias. Las
    líneas citadas aparecen resaltadas también ahí.
 
+En cualquier diff del bloque o de **Archivos**, selecciona código con el mouse y pulsa
+**Comentar**: el formulario se abre bajo esas líneas y guarda un borrador anclado a ellas
+(Cmd/Ctrl+Enter también guarda). Si la selección mezcla líneas borradas y nuevas, el comentario
+va en las nuevas; si cruza varios fragmentos del diff, en el primero. **Delta** es de solo lectura.
+
 Los borradores no se publican al crearlos: se revisan y aprueban en la pestaña
 **Borradores** antes de la revisión final.
 

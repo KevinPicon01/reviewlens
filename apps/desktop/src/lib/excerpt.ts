@@ -26,8 +26,8 @@ export type Excerpt = {
   truncated: boolean;
 };
 
-const numberOn = (line: DiffLine, side: Side) => (side === "LEFT" ? line.oldLine : line.newLine);
-const pathOn = (file: FileChange, side: Side) => (side === "LEFT" ? file.oldPath : file.newPath);
+export const numberOn = (line: DiffLine, side: Side) => (side === "LEFT" ? line.oldLine : line.newLine);
+export const pathOn = (file: FileChange, side: Side) => (side === "LEFT" ? file.oldPath : file.newPath);
 
 /** Lineas citadas por la evidencia, con `context` lineas del mismo lado alrededor. */
 export function evidenceExcerpt(files: FileChange[], evidence: Evidence, context = 3, maxLines = 40): Excerpt {

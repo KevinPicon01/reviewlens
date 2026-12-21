@@ -577,6 +577,7 @@ export function Workspace({ snapshot, onSnapshot, onClose, next }: Props) {
               contextAvailable={Boolean(status?.objectsAvailable)}
               selection={selection}
               onSelectLine={selectLine}
+              onCommented={onCommented}
             />
           ) : (
             <p className="p-6 text-sm text-zinc-500">Este PR no tiene cambios de archivos.</p>

@@ -443,6 +443,7 @@ export function BlockView({
                     contextAvailable={contextAvailable}
                     selection={selection}
                     onSelectLine={onSelectLine}
+                    onCommented={onCommented}
                     marks={marks}
                   />
                 </div>
@@ -452,8 +453,8 @@ export function BlockView({
         )}
         {showDiff && (
           <p className="text-xs text-zinc-500">
-            Las lineas que citan los hallazgos aparecen resaltadas. Haz clic en un numero de linea (Shift para un
-            rango) para comentar o preguntar en el chat sobre esa seleccion.
+            Las lineas que citan los hallazgos aparecen resaltadas. Selecciona codigo para comentarlo ahi mismo, o haz
+            clic en un numero de linea (Shift para un rango) para comentar o preguntar en el chat sobre esa seleccion.
           </p>
         )}
       </section>

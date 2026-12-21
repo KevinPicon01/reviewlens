@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useRef, useState } from "react";
 import type { AppError } from "../bindings/AppError";
 import type { ContextLine } from "../bindings/ContextLine";
 import type { DiffLine } from "../bindings/DiffLine";
@@ -8,6 +8,8 @@ import type { Side } from "../bindings/Side";
 import { api, toAppError } from "../lib/api";
 import { type Gap, gaps, oldLineFor, splitRows } from "../lib/diffLayout";
 import { highlightHunk, highlightLines, languageFor } from "../lib/highlight";
+import type { CommentTarget } from "../lib/selectionAnchor";
+import { LineCommentForm, SelectionButton } from "./SelectionComment";
 
 export type DiffMode = "unified" | "split";
 
@@ -22,6 +24,8 @@ type Props = {
   selection?: Selection | null;
   /** Clic en un numero de linea; `extend` con Shift. */
   onSelectLine?: (path: string, side: Side, line: number, extend: boolean) => void;
+  /** Tras guardar un borrador desde el diff; sin el, el diff no se puede comentar. */
+  onCommented?: () => void;
   /** Rangos citados por el analisis, que se resaltan. */
   marks?: { path: string; side: Side; startLine: number; endLine: number }[];
 };
@@ -51,6 +55,7 @@ export function DiffView({
   contextAvailable,
   selection,
   onSelectLine,
+  onCommented,
   marks = [],
 }: Props) {
   const language = languageFor(file.newPath ?? file.oldPath ?? "");
@@ -67,13 +72,24 @@ export function DiffView({
         if (path) onSelectLine(path, side, line, extend);
       }
     : undefined;
+  const root = useRef<HTMLElement>(null);
+  const [commenting, setCommenting] = useState<CommentTarget | null>(null);
+  // Mientras se comenta, se marcan las lineas del comentario.
+  const active: Selection | null | undefined = commenting
+    ? {
+        path: commenting.anchor.path,
+        side: commenting.anchor.side,
+        startLine: commenting.anchor.startLine ?? commenting.anchor.line,
+        endLine: commenting.anchor.line,
+      }
+    : selection;
   const isSelected = (side: Side, line: number | null) =>
     line !== null &&
-    !!selection &&
-    selection.side === side &&
-    selection.path === pathFor(side) &&
-    line >= selection.startLine &&
-    line <= selection.endLine;
+    !!active &&
+    active.side === side &&
+    active.path === pathFor(side) &&
+    line >= active.startLine &&
+    line <= active.endLine;
   const isMarked = (side: Side, line: number | null) =>
     line !== null &&
     marks.some(
@@ -163,8 +179,24 @@ export function DiffView({
   const fileGaps = gaps(file.hunks);
   const gapAt = (index: number) => fileGaps.find((g) => g.index === index);
 
+  const formAfter = (...ids: (string | undefined)[]) =>
+    commenting &&
+    ids.includes(commenting.lastId) && (
+      <tr>
+        <td colSpan={cols} className="p-0">
+          <LineCommentForm
+            snapshotId={snapshotId}
+            anchor={commenting.anchor}
+            onClose={() => setCommenting(null)}
+            onSaved={() => onCommented?.()}
+          />
+        </td>
+      </tr>
+    );
+
   return (
-    <article aria-label={`Diff de ${file.newPath ?? file.oldPath}`}>
+    <article ref={root} className="relative" aria-label={`Diff de ${file.newPath ?? file.oldPath}`}>
+      {onCommented && !commenting && <SelectionButton root={root} file={file} onComment={setCommenting} />}
       <header className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/95 px-4 py-2 text-xs">
         <div className="font-mono text-sm">
           {renamed ? (
@@ -217,7 +249,8 @@ export function DiffView({
               </tr>
               {mode === "split"
                 ? splitRows(hunk.lines).map((row) => (
-                    <tr key={`${row.left?.id ?? ""}|${row.right?.id ?? ""}`}>
+                    <Fragment key={`${row.left?.id ?? ""}|${row.right?.id ?? ""}`}>
+                    <tr>
                       <SideCells
                         html={row.left ? lineHtml.get(row.left.id) : undefined}
                         line={row.left}
@@ -239,10 +272,12 @@ export function DiffView({
                         marked={isMarked("RIGHT", row.right?.newLine ?? null)}
                       />
                     </tr>
+                    {formAfter(row.left?.id, row.right?.id)}
+                    </Fragment>
                   ))
                 : hunk.lines.map((line) => (
+                    <Fragment key={line.id}>
                     <tr
-                      key={line.id}
                       id={line.id}
                       className={`${
                         isMarked("LEFT", line.oldLine) || isMarked("RIGHT", line.newLine) ? MARK : ROW_TONE[line.kind]
@@ -252,11 +287,13 @@ export function DiffView({
                     >
                       <NumberCell value={line.oldLine} side="LEFT" onLine={onLine} />
                       <NumberCell value={line.newLine} side="RIGHT" onLine={onLine} />
-                      <td className="whitespace-pre-wrap break-all px-2">
+                      <td data-line={line.id} className="whitespace-pre-wrap break-all px-2">
                         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
                         <LineContent line={line} html={lineHtml.get(line.id)} />
                       </td>
                     </tr>
+                    {formAfter(line.id)}
+                    </Fragment>
                   ))}
             </tbody>
           ))}
@@ -332,6 +369,8 @@ function SideCells({
       <NumberCell value={number} tone={ROW_TONE[line.kind]} side={side} onLine={onLine} />
       <td
         id={withId ? line.id : undefined}
+        data-line={line.id}
+        data-side={side}
         className={`whitespace-pre-wrap break-all px-2 ${marked ? MARK : ROW_TONE[line.kind]} ${selected ? "ring-1 ring-inset ring-sky-500" : ""}`}
       >
         <span className="select-none text-zinc-500">{PREFIX[line.kind]}</span>
@@ -341,8 +380,11 @@ function SideCells({
   );
 }
 
-/** `html` sale de highlight.js, que escapa el contenido; sin el, se muestra el texto plano. */
-function LineContent({ line, html }: { line: DiffLine; html?: string }) {
+/**
+ * `html` sale de highlight.js, que escapa el contenido; sin el, se muestra el texto plano.
+ * Con `memo` porque React reescribe el HTML en cada render, y eso borra el texto seleccionado.
+ */
+const LineContent = memo(function LineContent({ line, html }: { line: DiffLine; html?: string }) {
   return (
     <>
       {html === undefined ? line.content : <span dangerouslySetInnerHTML={{ __html: html }} />}
@@ -353,7 +395,7 @@ function LineContent({ line, html }: { line: DiffLine; html?: string }) {
       )}
     </>
   );
-}
+});
 
 function NumberCell({
   value,
