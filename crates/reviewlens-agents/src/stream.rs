@@ -9,6 +9,10 @@ use serde_json::Value;
 pub const AUTH_MESSAGE: &str =
     "Claude Code no tiene una sesion valida. Ejecuta `claude` en la terminal y luego /login.";
 
+/// Herramienta que la CLI entrega por su cuenta, aunque no este en `--tools`. Solo permite al
+/// modelo terminar la conversacion: no lee, no escribe ni usa la red.
+const BUILTIN_HARMLESS: &str = "EndConversation";
+
 /// Convierte una linea en cero o mas eventos. Si alguno es terminal, la ejecucion acaba.
 pub fn parse_line(line: &str, allowed_tools: &[&str]) -> Vec<AgentEvent> {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -32,7 +36,7 @@ fn check_init(value: &Value, allowed_tools: &[&str]) -> Vec<AgentEvent> {
         .unwrap_or_default();
     let extra: Vec<&str> = tools
         .into_iter()
-        .filter(|t| !allowed_tools.contains(t))
+        .filter(|t| *t != BUILTIN_HARMLESS && !allowed_tools.contains(t))
         .collect();
     if extra.is_empty() {
         return Vec::new();
