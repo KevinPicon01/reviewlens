@@ -347,6 +347,33 @@ async fn structured_output_tool_is_allowed_only_with_schema() {
     );
 }
 
+// La CLI real entrega EndConversation aunque no este en `--tools`. Solo termina la
+// conversacion, sin acceso a disco ni red, asi que no detiene la ejecucion.
+#[tokio::test]
+async fn end_conversation_tool_is_allowed_with_and_without_schema() {
+    let dir = workdir("end-conversation");
+    for schema in [None, Some("{}".to_string())] {
+        let mut req = request(dir.path());
+        req.json_schema = schema;
+        let events = run_collect(&fake(), req, CancellationToken::new()).await;
+        assert!(
+            matches!(events.last(), Some(AgentEvent::Completed { .. })),
+            "{events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn end_conversation_does_not_hide_other_disallowed_tools() {
+    let dir = workdir("end-conversation-bash");
+    let events = run_collect(&fake(), request(dir.path()), CancellationToken::new()).await;
+    let Some(AgentEvent::Error { error }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(error.code, ErrorCode::PolicyViolation);
+    assert!(error.message.contains("(Bash)"), "{}", error.message);
+}
+
 #[tokio::test]
 async fn cancel_terminates_process_group() {
     let dir = workdir("hang");
